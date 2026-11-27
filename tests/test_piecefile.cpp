@@ -55,7 +55,7 @@ static void wavReaderSkipsUnknownChunks() {
 static PieceMeta sample() {
     PieceMeta m; m.rate = 48000; m.loop = 96000; m.bars = 4; m.bpm = 120; m.part = 1; m.song = true;
     m.stepPart[0] = 0; m.stepReps[0] = 2; m.stepPart[1] = 1; m.stepReps[1] = 1; m.stepPart[2] = 0; m.stepReps[2] = 2;
-    m.track[0][0].len = 192000; m.track[0][0].volDb = -3.5f; m.track[0][0].on = true;
+    m.track[0][0].len = 192000; m.track[0][0].volDb = -3.5f; m.track[0][0].on = true; m.track[0][0].pan = -25.0f;
     m.track[1][2].len = 96000; m.track[1][2].on = false;
     return m;
 }
@@ -65,9 +65,10 @@ static void pieceTextRoundTrip() {
     CHECK(n.rate == m.rate && n.loop == m.loop && n.bars == m.bars && n.bpm == m.bpm && n.part == m.part && n.song == m.song);
     for (int i = 0; i < kSteps; ++i) CHECK(n.stepPart[i] == m.stepPart[i] && n.stepReps[i] == m.stepReps[i]);
     for (int p = 0; p < kParts; ++p) for (int k = 0; k < kTracks; ++k)
-        CHECK(n.track[p][k].len == m.track[p][k].len && n.track[p][k].volDb == m.track[p][k].volDb && n.track[p][k].on == m.track[p][k].on);
+        CHECK(n.track[p][k].len == m.track[p][k].len && n.track[p][k].volDb == m.track[p][k].volDb && n.track[p][k].on == m.track[p][k].on
+              && n.track[p][k].pan == m.track[p][k].pan);
     std::string want = "ouroboros-piece 1\nrate 48000\nloop 96000\nbars 4\nbpm 120.000\npart 1\nsong 1\n"
-        "steps 0:2 1:1 0:2 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1\ntrack A1 192000 -3.50 1\n";
+        "steps 0:2 1:1 0:2 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1 4:1\ntrack A1 192000 -3.50 1 -25.00\n";
     CHECK(t.compare(0, want.size(), want) == 0);
 }
 static std::string replaceOnce(std::string s, const std::string& a, const std::string& b) {
@@ -83,6 +84,12 @@ static void parsePieceRejects() {
     CHECK(!parsePiece(replaceOnce(t, "steps 0:2 1:1", "steps 0:2 6:1"), n));
     CHECK(!parsePiece(replaceOnce(t, "steps 0:2 1:1", "steps 0:2 1:0"), n));
     CHECK(!parsePiece(replaceOnce(t, "loop 96000", "loop 0"), n));
+}
+static void oldTrackLinesLoadCentred() {                            // Review Focus 4: a piece saved before pan
+    const std::string t = formatPiece(sample()); PieceMeta n;
+    CHECK(parsePiece(replaceOnce(t, "track A1 192000 -3.50 1 -25.00", "track A1 192000 -3.50 1"), n) && n.track[0][0].pan == 0.0f);
+    CHECK(!parsePiece(replaceOnce(t, "1 -25.00\n", "1 x\n"), n));
+    CHECK(!parsePiece(replaceOnce(t, "1 -25.00\n", "1 -25.00 7\n"), n));
 }
 static void recoverSlotsAfterACrash() {
     std::string root = tmpRoot();
@@ -112,7 +119,7 @@ static void blocksForCountsWholeBlocks() {
 
 int main() {
     wavRoundTripIsExact(); wavReaderRejectsOtherFormats(); wavReaderSkipsUnknownChunks();
-    pieceTextRoundTrip(); parsePieceRejects(); recoverSlotsAfterACrash(); commitReplacesAtomically();
+    pieceTextRoundTrip(); parsePieceRejects(); oldTrackLinesLoadCentred(); recoverSlotsAfterACrash(); commitReplacesAtomically();
     blocksForCountsWholeBlocks();
     REPORT();
 }

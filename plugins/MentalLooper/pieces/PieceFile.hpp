@@ -195,7 +195,8 @@ inline std::string formatPiece(const PieceMeta& m) {
     for (int p = 0; p < kParts; ++p)
         for (int t = 0; t < kTracks; ++t) {
             const PieceTrack& k = m.track[p][t];
-            snprintf(b, sizeof b, "track %s %u %.2f %d\n", trackName(p, t).c_str(), k.len, double(k.volDb), k.on ? 1 : 0);
+            snprintf(b, sizeof b, "track %s %u %.2f %d %.2f\n", trackName(p, t).c_str(), k.len, double(k.volDb), k.on ? 1 : 0,
+                     double(k.pan));
             s += b;
         }
     return s;
@@ -211,7 +212,7 @@ inline bool parsePiece(const std::string& text, PieceMeta& m) {
         int used = 0;
         return sscanf(line.c_str(), fmt, a, &used) == 1 && used == int(line.size());
     };
-    unsigned u1, u2; int i1, i2; float f1; char nm[8];
+    unsigned u1, u2; int i1, i2; float f1, f2; char nm[8];
     if (!next() || line != "ouroboros-piece 1") return false;
     if (!next() || !one("rate %u%n", &u1)) return false;
     r.rate = u1;
@@ -239,11 +240,16 @@ inline bool parsePiece(const std::string& text, PieceMeta& m) {
         for (int t = 0; t < kTracks; ++t) {
             PieceTrack& k = r.track[p][t];
             if (!next()) return false;
+            // A line without pan (a piece saved before it) is centred. The whole line must match either way.
             int used = 0;
-            if (sscanf(line.c_str(), "track %7s %u %f %d%n", nm, &u2, &f1, &i1, &used) != 4 || used != int(line.size())) return false;
+            if (sscanf(line.c_str(), "track %7s %u %f %d %f%n", nm, &u2, &f1, &i1, &f2, &used) != 5 || used != int(line.size())) {
+                used = 0; f2 = 0.0f;
+                if (sscanf(line.c_str(), "track %7s %u %f %d%n", nm, &u2, &f1, &i1, &used) != 4 || used != int(line.size()))
+                    return false;
+            }
             if (trackName(p, t) != nm || (i1 != 0 && i1 != 1)) return false;
             if (u2 && (r.loop == 0 || u2 % r.loop != 0)) return false;
-            k.len = u2; k.volDb = f1; k.on = i1 == 1;
+            k.len = u2; k.volDb = f1; k.on = i1 == 1; k.pan = f2;   // importEnd's setPan clamps it
         }
     if (next() && !line.empty()) return false;
     m = r;
