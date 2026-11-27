@@ -409,10 +409,11 @@ Recording or overdubbing again forgets what you could still redo.</p>
 </div>
 
 <h2>Sound, dry signal and bypass</h2>
-<p>Mental Looper outputs <b>only the loops</b>. Your live sound is not passed through, so run the dry signal around the pedal on the pedalboard (a parallel path) and mix the two.
-If you run the pedal in series instead, turn <b>Dry</b> up: it adds your input to the output at that level, with no delay (0&nbsp;dB is your input as it comes in).
+<p>Mental Looper outputs <b>only the loops</b>, in stereo: left on its first output, right on its second. Your live sound is not passed through, so run the dry signal around the pedal on the pedalboard (a parallel path) and mix the two.
+If you run the pedal in series instead, turn <b>Dry</b> up: it adds your input to both sides at that level, with no delay (0&nbsp;dB plays your input as a centred track plays, 3&nbsp;dB lower on each side).
 <b>Bypass</b> mutes the loops, but they keep running in time and pick up where they are when you switch back on. While bypassed you get the dry signal at the Dry level (none when Dry is at the bottom, off).</p>
-<p>The loop point is click-free, and a note still ringing when you close the loop carries into the next pass. The first loop can be up to 5 minutes. The pedalboard does not hold the loops; save them as a piece (see Saved pieces). Each track&rsquo;s on/off and volume are also in the web interface (On 1&ndash;4, Volume 1&ndash;4).</p>
+<p>The loop point is click-free, and a note still ringing when you close the loop carries into the next pass. The first loop can be up to 5 minutes. The pedalboard does not hold the loops; save them as a piece (see Saved pieces). Each track&rsquo;s on/off, volume and pan are also in the web interface (On 1&ndash;4, Volume 1&ndash;4, Pan 1&ndash;4).</p>
+<p><b>Pan</b> places the selected track from &minus;100 (left) through 0 (centre, the default) to +100 (right), to spread your loops across a stereo PA or headphones. A track sounds equally loud wherever you put it: centred it plays 3&nbsp;dB lower on each side, fully to one side it plays at its full level there and not at all on the other.</p>
 
 <h2>On the Dwarf screen (Starless 19 and later)</h2>
 <p>Mental Looper offers a <b>Loop</b> display widget. In Starless&rsquo; <b>Display</b> dialog, put it in the column above knob 1; it replaces knob 1&rsquo;s own text and keeps the footswitch labels visible.
@@ -428,8 +429,8 @@ Without the widget everything still works, just without the screen. On stock MOD
 <p><b>Click and Length.</b> With Click on, Mental Looper ticks on MOD&rsquo;s beats while MOD plays, beat&nbsp;1 higher and louder, on its own <b>Click</b> output: route that to your headphones or a second output to keep it out of the mix. With MOD playing, B waits for the next bar line, so the click is your count-in. Set Length to a number of bars and the first loop closes by itself on that bar line, as a press would; B before then closes it as usual.</p>
 
 <h2>Song parts</h2>
-<p>Mental Looper has four <b>parts</b>, A to D. Each part is its own set of four tracks, so you can record a verse in A and a chorus in B. The Track, Redo and Volume knobs act on the current part. The loop length L is set once, by the first recording, and every track in every part is a whole multiple of it. A part&rsquo;s pass is its longest track, so parts can last a different number of Ls.</p>
-<p><b>Copy on entry.</b> Switch to an empty part and it starts as a copy of the part you left: every track&rsquo;s audio as heard, with its on/off and volume, one layer each (no undo history). Clear what you do not want. This is what the Part knob does; a double-tap on B copies only the tracks below the selected one (see below).</p>
+<p>Mental Looper has four <b>parts</b>, A to D. Each part is its own set of four tracks, so you can record a verse in A and a chorus in B. The Track, Redo, Volume and Pan controls act on the current part. The loop length L is set once, by the first recording, and every track in every part is a whole multiple of it. A part&rsquo;s pass is its longest track, so parts can last a different number of Ls.</p>
+<p><b>Copy on entry.</b> Switch to an empty part and it starts as a copy of the part you left: every track&rsquo;s audio as heard, with its on/off, volume and pan, one layer each (no undo history). Clear what you do not want. This is what the Part knob does; a double-tap on B copies only the tracks below the selected one (see below).</p>
 <p><b>Switching.</b> Turn <b>Part</b> and the switch waits for the end of the current part&rsquo;s pass (its longest track). The screen shows <code>A&gt;B</code> blinking, and the knob shows the queued part until the switch. The switch is a crossfade of a few ms on both sides, so the new part&rsquo;s downbeat keeps its attack.</p>
 <p><b>Switching by foot.</b> Double-tap B to go to the next part (D goes to A) and layer a new one: if it is empty, the tracks below the selected track are copied, the selected track records from the new part&rsquo;s first beat, and the tracks above stay empty. If it holds audio, you only switch to it. It turns Song off, as turning Part does. See Footswitch B.</p>
 <h3>The song</h3>
@@ -443,7 +444,7 @@ Without the widget everything still works, just without the screen. On stock MOD
 <table>
 <tr><th style="width:23%">Knob subpage</th><th>Controls</th></tr>
 <tr><td class="ctl">1</td><td>Track, Redo, Volume (current part).</td></tr>
-<tr><td class="ctl">2</td><td>Part (A&ndash;D) and Song (off/on).</td></tr>
+<tr><td class="ctl">2</td><td>Part (A&ndash;D), Song (off/on) and Pan (selected track).</td></tr>
 <tr><td class="ctl">3</td><td>Step (1&ndash;16), Step Part (A&ndash;D, Loop, Stop), Step Repeats (1&ndash;16).</td></tr>
 </table>
 <p>The <b>Loop</b> widget labels the track with its part (<code>A1</code>). While the song plays it shows the position (<code>3/6</code>) instead of PLAY or <code>--</code>; REC, DUB, WAIT, ARM and STOP still show. In Starless&rsquo; Display dialog, also add the <b>Song</b> widget (symbol <code>song_steps</code>) and place it on knob subpage 3. It lists the steps with part and repeats, a triangle under the playing step and a bracket under the step you are editing. The arrangement is saved with the pedalboard; the loops are saved as a piece (next section).</p>
@@ -451,7 +452,7 @@ Without the widget everything still works, just without the screen. On stock MOD
 <p>All parts share one pool of memory, and loops win over undo history. When memory is full, a recording closes as at the 5-minute limit, an overdub punches out (it stays in the loop but cannot be undone), and the screen shows <b>FULL</b> (it wins over every other label). FULL stays until about a second of memory is free again; clearing a track gives its memory back.</p>
 
 <h2>Saved pieces</h2>
-<p>A <b>piece</b> is everything you hear: all four parts with their four tracks, each track&rsquo;s volume and on/off, the loop length, the arrangement and the current part. You can keep 16 pieces in numbered <b>slots</b>, save the one you built and load another between songs, all on the Dwarf. Undo history is not saved.</p>
+<p>A <b>piece</b> is everything you hear: all four parts with their four tracks, each track&rsquo;s volume, pan and on/off, the loop length, the arrangement and the current part. You can keep 16 pieces in numbered <b>slots</b>, save the one you built and load another between songs, all on the Dwarf. Undo history is not saved.</p>
 <h3>Where pieces live</h3>
 <p>A slot is a folder, <code>/data/user-files/Audio Loops/Mental Looper/01</code> to <code>16</code>. It holds one 32-bit float mono WAV per recorded track (<code>A1.wav</code> to <code>D4.wav</code>) and a small text file, <code>piece.txt</code>. Copy a slot folder to a computer to back it up, or into another slot or Dwarf with MOD&rsquo;s file manager. A slot you copy in or delete shows on the screen within about a second. On a desktop host the folder is <code>$MOD_USER_FILES_DIR/Audio Loops/Mental Looper</code>, else <code>$HOME/.mental-looper/Audio Loops/Mental Looper</code>. The Windows desktop build has no saved pieces.</p>
 <h3>Page 2 controls</h3>
@@ -469,7 +470,7 @@ Without the widget everything still works, just without the screen. On stock MOD
 <h3>Load</h3>
 <p>Load is for between songs. It stops the loops, reads the piece and leaves it stopped at the start. B or a double-tap on C starts everything, and a tap on C starts the selected track alone; with Song on, it plays the arrangement from step 1. Every track has one layer and no undo history. Load of an empty slot does nothing.</p>
 <p>If you have changed the piece since the last save or load, or a recording or overdub is still running, Load asks first, unless nothing is recorded: <code>LOAD 3?</code>, and a second Load within about 2 seconds confirms.</p>
-<p>While a piece loads, presses (B, C, Stop/Play and so on) and the controls the piece sets (Part, Song, the steps, On 1&ndash;4, Volume 1&ndash;4) are ignored. Any other setting you turn during a load (Dry, Track, Length, Sync, Click, Slot) takes effect when it finishes. After the load, the controls show the piece&rsquo;s values. Length stays as it is.</p>
+<p>While a piece loads, presses (B, C, Stop/Play and so on) and the controls the piece sets (Part, Song, the steps, On 1&ndash;4, Volume 1&ndash;4, Pan 1&ndash;4) are ignored. Any other setting you turn during a load (Dry, Track, Length, Sync, Click, Slot) takes effect when it finishes. After the load, the controls show the piece&rsquo;s values. Length stays as it is.</p>
 <p>A piece that cannot be loaded (a missing or unreadable file, another sample rate, a track longer than 5 minutes, too big for memory) leaves the current piece in place where that can be checked first. A read error later leaves every track empty.</p>
 <h3>The remembered piece</h3>
 <p>The pedalboard remembers the slot you saved or loaded last, when you save the pedalboard. Loading the pedalboard loads that piece, and sets Slot to it. If it cannot load, the pedalboard comes up with no piece and the screen shows why.</p>
@@ -496,7 +497,7 @@ Without the widget everything still works, just without the screen. On stock MOD
 <table>
 <tr><th style="width:19%">Setting</th><th style="width:14%">Range</th><th style="width:10%">Default</th><th>What it does</th></tr>
 <tr><td class="ctl">After Rec</td><td>Play / Dub</td><td>Rec&gt;Play</td><td>What closing a first recording leads to.</td></tr>
-<tr><td class="ctl">Dry</td><td>off, &minus;60&hellip;+6&nbsp;dB</td><td>off</td><td>Adds your dry input to the output at this level, for series use. The bottom of the range is off.</td></tr>
+<tr><td class="ctl">Dry</td><td>off, &minus;60&hellip;+6&nbsp;dB</td><td>off</td><td>Adds your dry input to both sides at this level, centred, for series use. The bottom of the range is off.</td></tr>
 <tr><td class="ctl">Tail</td><td>0&ndash;500&nbsp;ms</td><td>50&nbsp;ms</td><td>Ring-out after closing the first loop, blended into its start. Even at 0 it is a short 3&nbsp;ms crossfade, so the loop point never clicks. Too long can double the first note.</td></tr>
 <tr><td class="ctl">Hold Time</td><td>200&ndash;2000&nbsp;ms</td><td>500&nbsp;ms</td><td>How long to hold B (undo) or C (clear). Twice this, held on C while stopped, clears everything.</td></tr>
 <tr><td class="ctl">Undo Budget</td><td>16&ndash;400&nbsp;MB</td><td>200&nbsp;MB</td><td>Memory for undo history. When it runs out the oldest layers stay in the loop but can no longer be undone.</td></tr>
