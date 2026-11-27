@@ -836,6 +836,13 @@ static void settingsDuringALoadApplyAfter() {                      // R9: a sett
     CHECK(maxAbsDiff(slice(gOut, 2400, 4800), slice(centred(s), 2400, 4800)) < 1e-6f);   // stopped: the dry input alone
     CHECK(eng().part() == 0 && P().getParameterValue(kParamPart) == 0.0f);       // Part is the piece's: dropped
 }
+static void panPortsDuringALoadAreDropped() {                     // the piece sets them, as Volume 1-4
+    freshPieces(); recordLoop(); set(kParamPan1, -30); runN(1); saveTo(2);
+    set(kParamLoad, 1); runN(1); set(kParamLoad, 0); CHECK(plug().pieceLoading());
+    set(kParamPan1, 60); set(kParamPan, 60); runN(1);                // during the load
+    CHECK(waitPieces()); runN(1);
+    CHECK(eng().pan(0) == -30.0f && P().getParameterValue(kParamPan1) == -30.0f && P().getParameterValue(kParamPan) == -30.0f);
+}
 static void controlsFollowTheLoadedPiece() {
     freshPieces(); recordLoop();
     set(kParamPart, 1); CHECK(runUntil([] { return eng().part() == 1; }));   // B, filled from A on entry
@@ -1315,7 +1322,7 @@ int main()
     loadDuringASoloWaitKeepsThePiecesOn();
     settingsDuringALoadApplyAfter();
     dryLevelHoldsThroughALoad();
-    controlsFollowTheLoadedPiece();
+    controlsFollowTheLoadedPiece(); panPortsDuringALoadAreDropped();
     autoLoadOnFirstRun();
     autoLoadOfABrokenSlotShowsWhy();
     aFailedSaveStaysOnScreen();

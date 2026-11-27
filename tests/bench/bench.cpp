@@ -47,7 +47,8 @@ int main() {
     double best = 1e9;
     for (int rep = 0; rep < 7; ++rep) {
         const auto a = std::chrono::steady_clock::now();
-        run(30.0);                                    // 30 s playing 4 tracks
+        for (int k = 0; k < 7; ++k) { lp.setPart(1 - lp.part()); run(4.0); }   // 28 s of 4 tracks, A and B by turns:
+        run(2.0);                                     // a part crossfade every 2-bar pass (B starts as A's copy)
         lp.pressRec(rep % 4); run(4.0); lp.pressRec(rep % 4);   // plus an overdub
         const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count();
         if (s < best) best = s;

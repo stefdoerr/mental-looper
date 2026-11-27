@@ -1184,6 +1184,7 @@ private:
         if (songPart() == part_) { step_ = 0; pass_ = 0; }           // the song counts from here; else at the part end
         // No track ramp: the loops fade in instead. Rounded up onto the lead-in's middle, though, the track ramps in.
         tr.gain.snap(rec_ < L && rec_ + lead > L ? 0.0f : target(tr));
+        snapPan(tr);                                                  // nothing played before the loop: no glide from there
         // Playback starts D past the recording's own fade-in: the loops fade in over the part it skips, the restart's
         // kFadeInMs once D reaches it (R10). D = 0 skips nothing.
         if (D) { lg_.v = 0.0f; lg_.start(true, 0, std::min(D, fadeIn_)); }

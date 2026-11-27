@@ -7,7 +7,7 @@
 first loop you record sets the length for every track, or lock the loops to MOD's tempo with a
 click. Record four tracks in each of four parts, arrange the parts into a song, and save the whole
 piece to bring it back later. Built with the [DISTRHO Plugin Framework (DPF)](https://github.com/DISTRHO/DPF),
-mono in and mono out, plus a click output.
+mono in and stereo out, plus a click output.
 
 - **Free or in time.** Free by default, with no click and no bars. Set Sync to Bars and loops start on MOD's bar lines, last whole bars and follow MOD's play and stop, with an optional click and a fixed loop length in bars.
 - **Parts and a song.** Four parts (A-D) of four tracks each. Switch parts at the end of a pass, or let a 16-step song play them in order, with repeats, Loop and Stop. Double-tap B to go to the next part, keeping the tracks below the selected one and recording it from the first beat.

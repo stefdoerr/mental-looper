@@ -1,6 +1,6 @@
 /*
  * Mental Looper — 4-track looper LV2 plugin for the MOD Dwarf.
- * Mono in / mono out. The plugin maps ports and footswitch gestures onto the
+ * Mono in / stereo out (each track panned), plus a click out. The plugin maps ports and footswitch gestures onto the
  * engine (dsp/Looper.hpp); it makes no DSP decisions of its own.
  */
 #pragma once

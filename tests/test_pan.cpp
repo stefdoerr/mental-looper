@@ -54,6 +54,12 @@ static void panSetWhileStoppedHoldsFromTheRestart() {                // Review F
     const auto lr = r.captureLR(2000);
     CHECK(peak(lr.second) < 1e-6f && peak(lr.first) > 0.05f);
 }
+static void panSetBeforeTheFirstLoopHoldsFromTheClose() {            // final review 1: nothing plays before the loop
+    Rig r; r.lp.setTailMs(0); r.lp.setPan(0, -100);
+    r.lp.pressRec(0); r.feed(sine(220, 0.1f, 24000)); r.lp.pressRec(0);
+    const auto lr = r.captureLR(2000);
+    CHECK(peak(lr.second) < 1e-6f && peak(lr.first) > 0.05f);
+}
 static void loudHardPannedTracksStayBounded() {                      // Review Focus 2
     Rig r; r.lp.setTailMs(0); recordBase(r, 24064, 0.4f);
     for (int t = 1; t < 4; ++t) recordBaseOn(r, t, 0.4f, 220.0 + 110.0 * t);
@@ -85,6 +91,7 @@ static void retriggerCrossfadeKeepsSides() {                         // set up a
 int main() {
     centredTrackIsMinus3dBOnBothSides(); dryIsCentred(); processInPlaceMatches();
     panGainsFollowTheConstantPowerLaw(); panClampsAndNaNIsCentre(); panMoveGlides(); panSetWhileStoppedHoldsFromTheRestart();
+    panSetBeforeTheFirstLoopHoldsFromTheClose();
     loudHardPannedTracksStayBounded(); switchKeepsEachPartsSides(); retriggerCrossfadeKeepsSides();
     REPORT();
 }
