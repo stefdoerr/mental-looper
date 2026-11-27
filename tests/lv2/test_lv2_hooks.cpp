@@ -323,19 +323,19 @@ static void onlyVolumePortsHaveRangeSteps(const std::string& ttlPath)
     CHECK(withSteps == "\"volume\"=133 \"volume_1\"=133 \"volume_2\"=133 \"volume_3\"=133 \"volume_4\"=133 ");
 }
 
-// The pieces ports go before Bypass: slot at kLv2FirstParam (5: three audio outputs) + kParamSlot (71), piece at + kParamPiece (74); then
-// the face's five outputs (progress at + 75, song_step at + 79), Bypass (+ 80), then Snap, the first port added after
-// the release (+ 81); 82 parameters in all.
+// The pieces ports go before Bypass: slot at kLv2FirstParam (5: three audio outputs) + kParamSlot (76), piece at
+// + kParamPiece (79); then the face's five outputs (progress at + 80, song_step at + 84), Bypass (+ 85), then Snap
+// (+ 86); 87 parameters in all.
 static void piecePortsBeforeBypass(const std::string& ttlPath)
 {
-    CHECK(portIndex(ttlPath, "slot") == 5 + 71 && portIndex(ttlPath, "piece") == 5 + 74);
-    CHECK(portIndex(ttlPath, "progress") == 5 + 75 && portIndex(ttlPath, "song_step") == 5 + 79);
-    CHECK(portIndex(ttlPath, "snap") == 5 + 81);
+    CHECK(portIndex(ttlPath, "slot") == 5 + 76 && portIndex(ttlPath, "piece") == 5 + 79);
+    CHECK(portIndex(ttlPath, "progress") == 5 + 80 && portIndex(ttlPath, "song_step") == 5 + 84);
+    CHECK(portIndex(ttlPath, "snap") == 5 + 86);
     std::ifstream ttl(ttlPath);
     std::string tok;
     int controls = 0;
     while (ttl >> tok) controls += tok == "lv2:ControlPort";
-    CHECK(controls == 82);
+    CHECK(controls == 87);
 }
 
 // rec and stop_clear are the momentary footswitches: their port blocks carry mod:preferMomentaryOnByDefault.

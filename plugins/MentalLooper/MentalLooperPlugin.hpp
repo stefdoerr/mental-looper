@@ -58,12 +58,14 @@ constexpr uint32_t paramFromLv2Index(uint32_t lv2Index)
     return lv2Index - kLv2FirstParam;
 }
 
-// Port order and symbols are frozen from the first release (saved pedalboards).
+// Symbols are kept: pedalboards save ports by symbol. The order changed in the beta for pan (Pan after Volume, Pan 1-4
+// after Volume 1-4).
 enum ParamIndex {
-    kParamRec = 0, kParamStopClear, kParamTrack, kParamOnOff, kParamVolume,
+    kParamRec = 0, kParamStopClear, kParamTrack, kParamOnOff, kParamVolume, kParamPan,
     kParamUndo, kParamRedo, kParamClearTrack, kParamClearAll,
     kParamOn1, kParamOn2, kParamOn3, kParamOn4,
     kParamVolume1, kParamVolume2, kParamVolume3, kParamVolume4,
+    kParamPan1, kParamPan2, kParamPan3, kParamPan4,
     kParamAfterRec, kParamDry, kParamTail, kParamHoldTime, kParamBudget,
     kParamOffset, kParamTriggerLatency,
     kParamStopPlay, kParamStopMode, kParamFadeTime, kParamAutoRec, kParamThreshold, kParamDoubleTap,
@@ -294,6 +296,7 @@ protected:
             {"track",           "Track",              Enum, 1, 4, 1, ""},
             {"onoff",           "On/Off",             Trig, 0, 1, 0, ""},
             {"volume",          "Volume",             Db,  -60, 6, 0, "dB"},
+            {"pan",             "Pan",                Int, -100, 100, 0, ""},
             {"undo",            "Undo",               Trig, 0, 1, 0, ""},
             {"redo",            "Redo",               Trig, 0, 1, 0, ""},
             {"clear_track",     "Clear Track",        Trig, 0, 1, 0, ""},
@@ -306,6 +309,10 @@ protected:
             {"volume_2",        "Volume 2",           Db,  -60, 6, 0, "dB"},
             {"volume_3",        "Volume 3",           Db,  -60, 6, 0, "dB"},
             {"volume_4",        "Volume 4",           Db,  -60, 6, 0, "dB"},
+            {"pan_1",           "Pan 1",              Int, -100, 100, 0, ""},
+            {"pan_2",           "Pan 2",              Int, -100, 100, 0, ""},
+            {"pan_3",           "Pan 3",              Int, -100, 100, 0, ""},
+            {"pan_4",           "Pan 4",              Int, -100, 100, 0, ""},
             {"after_rec",       "After Rec",          Enum, 0, 1, 0, ""},
             {"dry",             "Dry",                Db,  -60, 6, -60, "dB"},
             {"tail",            "Tail",               Ms,   0, 500, 50, "ms"},
@@ -341,7 +348,7 @@ protected:
         p.unit = d.unit;
         p.ranges.min = d.min; p.ranges.max = d.max; p.ranges.def = d.def;
         p.groupId = index >= kParamSlot ? kGroupPieces : index <= kParamClearAll || index == kParamStopPlay ? kGroupPerform
-                  : index <= kParamVolume4 ? kGroupTracks : index >= kParamPart ? kGroupSong : kGroupSettings;
+                  : index <= kParamPan4 ? kGroupTracks : index >= kParamPart ? kGroupSong : kGroupSettings;
         p.hints = kParameterIsAutomatable;
         if (index == kParamPiece) p.hints |= kParameterIsHidden;   // saved with the pedalboard, never shown
         switch (d.kind)
@@ -461,7 +468,7 @@ protected:
                 fPrev[kParamSlot] = fVal[kParamSlot];   // a Slot turned during the load is selected, the status stays
             }
             // The ports the load dropped show the engine (Loaded: the piece): the steps and their proxies here; On 1-4,
-            // Volume 1-4 and Volume through the part-change path below; Part and Song follow the engine there too.
+            // Volume 1-4, Pan 1-4 and their proxies through the part-change path below; Part and Song follow the engine there too.
             const auto follow = [&](uint32_t i, float v) { if (fVal[i] != v) request(i, v); };
             for (int s = 0; s < ouro::kSteps; ++s)
             {
@@ -482,15 +489,19 @@ protected:
             for (uint32_t i = 0; i < kParamBypass; ++i) fPrev[i] = std::nanf("");   // every value counts as changed
         const auto changed = [this](uint32_t i) { return fVal[i] != fPrev[i]; };
 
-        // Settings and per-track ports: drive the engine on change (all of them on the first run).
+        // Settings and per-track ports: drive the engine on change (all of them on the first run). Volume and Pan each
+        // have a proxy, the selected track's (k: 0 Volume, 1 Pan).
+        static constexpr uint32_t kProxy[2] = {kParamVolume, kParamPan}, kFirst[2] = {kParamVolume1, kParamPan1};
+        const auto setLevel = [this](uint32_t k, int t, float v) { if (k) fEngine.setPan(t, v); else fEngine.setVolumeDb(t, v); };
         for (int t = 0; t < 4; ++t)
         {
             if (changed(kParamOn1 + t)) fEngine.setOn(t, on(kParamOn1 + t));
-            if (changed(kParamVolume1 + t))
-            {
-                fEngine.setVolumeDb(t, fVal[kParamVolume1 + t]);
-                if (t == sel && !changed(kParamVolume)) request(kParamVolume, fVal[kParamVolume1 + t]);
-            }
+            for (uint32_t k = 0; k < 2; ++k)
+                if (changed(kFirst[k] + t))
+                {
+                    setLevel(k, t, fVal[kFirst[k] + t]);
+                    if (t == sel && !changed(kProxy[k])) request(kProxy[k], fVal[kFirst[k] + t]);
+                }
         }
         if (changed(kParamAfterRec))      fEngine.setRecToDub(on(kParamAfterRec));
         if (changed(kParamDry))           { fDryGain = ouro::dryGain(fVal[kParamDry]); fEngine.setDryGain(fDryGain); }
@@ -513,14 +524,17 @@ protected:
         if (changed(kParamSync)) fEngine.setSync(on(kParamSync));
         if (on(kParamSync)) followMod(changed(kParamSync), on(kParamClick));
 
-        // Volume proxy: follows the selected track; a different value written to it goes to that track.
-        const uint32_t vn = kParamVolume1 + sel;
-        if (trackChanged || (fFirst && fVal[kParamVolume] != fVal[vn]))
-            request(kParamVolume, fVal[vn]);
-        else if (changed(kParamVolume) && fVal[kParamVolume] != fVal[vn])
+        // Volume and Pan proxies: each follows the selected track; a different value written to it goes to that track.
+        for (uint32_t k = 0; k < 2; ++k)
         {
-            fEngine.setVolumeDb(sel, fVal[kParamVolume]);
-            request(vn, fVal[kParamVolume]);
+            const uint32_t proxy = kProxy[k], n = kFirst[k] + sel;
+            if (trackChanged || (fFirst && fVal[proxy] != fVal[n]))
+                request(proxy, fVal[n]);
+            else if (changed(proxy) && fVal[proxy] != fVal[n])
+            {
+                setLevel(k, sel, fVal[proxy]);
+                request(n, fVal[proxy]);
+            }
         }
 
         // The song: the hidden step ports are the arrangement (every one on the first run, so a loaded song is in place
@@ -805,8 +819,8 @@ protected:
         renderClick(outputs[2], frames);        // after the engine: an output may share the input's buffer
 
         // The engine moves Part (the song, Clear All) and Song (a hand on Part turns it off): the ports follow. Part
-        // shows the part to play next, a queued one included. After a switch, On 1-4, Volume 1-4 and Volume show the
-        // new part's tracks.
+        // shows the part to play next, a queued one included. After a switch, On 1-4, Volume 1-4, Pan 1-4 and their
+        // proxies show the new part's tracks.
         const int next = fEngine.queuedPart() >= 0 ? fEngine.queuedPart() : fEngine.part();
         if (num(kParamPart, 0, ouro::kParts - 1) != next) request(kParamPart, float(next));
         if (on(kParamSong) != fEngine.songOn()) request(kParamSong, fEngine.songOn() ? 1.0f : 0.0f);
@@ -817,8 +831,10 @@ protected:
             {
                 request(kParamOn1 + t, fEngine.isOn(t) ? 1.0f : 0.0f);
                 request(kParamVolume1 + t, fEngine.volumeDb(t));
+                request(kParamPan1 + t, fEngine.pan(t));
             }
             request(kParamVolume, fEngine.volumeDb(sel));
+            request(kParamPan, fEngine.pan(sel));
         }
 
         // Widgets: blink toggles every 250 ms of audio; slots are redrawn every 960 samples (20 ms at 48 kHz).
@@ -855,11 +871,11 @@ private:
         if (fEngine.snapshotHeld()) fEngine.dropSnapshot();
         fSave = kNoSave; fLoading = fLent = false; fStatusLeft = 0;
     }
-    // Dropped during a load (R9): the presses, and the ports the load sets from the piece (On, Volume, Part, Song, the
+    // Dropped during a load (R9): the presses, and the ports the load sets from the piece (On, Volume, Pan, Part, Song, the
     // steps, and their proxies). Any other setting (Track, Step, Slot, Dry, Sync, ...) waits for the result.
     static bool droppedDuringLoad(uint32_t i)
     {
-        return (i <= kParamVolume4 && i != kParamTrack) || i == kParamStopPlay
+        return (i <= kParamPan4 && i != kParamTrack) || i == kParamStopPlay
             || (i >= kParamPart && i <= kParamStep16Repeats && i != kParamStep) || i == kParamSave || i == kParamLoad;
     }
     void startLoad(int slot)                        // run() lends the engine once stopped and the worker asks

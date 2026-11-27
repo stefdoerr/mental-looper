@@ -67,12 +67,20 @@ static void recordBaseAndDub()
 static void layout()
 {
     fresh();
-    static const char* kSym[] = { "rec","stop_clear","track","onoff","volume","undo","redo","clear_track",
-        "clear_all","on_1","on_2","on_3","on_4","volume_1","volume_2","volume_3","volume_4","after_rec",
+    static const char* kSym[] = { "rec","stop_clear","track","onoff","volume","pan","undo","redo","clear_track",
+        "clear_all","on_1","on_2","on_3","on_4","volume_1","volume_2","volume_3","volume_4",
+        "pan_1","pan_2","pan_3","pan_4","after_rec",
         "dry","tail","hold_time","budget","offset","trigger_latency",
         "stop_play","stop_mode","fade_time","auto_rec","threshold","double_tap","sync","click","click_level","length",
         "part","song","step","step_part","step_repeats" };
-    for (uint32_t i = 0; i < 39; ++i) CHECK(std::strcmp(P().getParameterSymbol(i), kSym[i]) == 0);
+    for (uint32_t i = 0; i < 44; ++i) CHECK(std::strcmp(P().getParameterSymbol(i), kSym[i]) == 0);
+    for (const uint32_t i : {uint32_t(kParamPan), uint32_t(kParamPan1), uint32_t(kParamPan2), uint32_t(kParamPan3), uint32_t(kParamPan4)})
+    {
+        const ParameterRanges& rg = P().getParameterRanges(i);
+        CHECK(rg.min == -100.0f && rg.max == 100.0f && rg.def == 0.0f && P().isParameterInteger(i));
+        CHECK((P().getParameterHints(i) & (kParameterIsHidden | kParameterIsOutput)) == 0);
+        CHECK(P().getParameterGroupId(i) == (i == kParamPan ? 0u : 1u));
+    }
     for (uint32_t s = 0; s < 16; ++s)                                   // step1_part, step1_repeats, ... hidden
         for (uint32_t k = 0; k < 2; ++k)
         {
@@ -98,9 +106,10 @@ static void layout()
         CHECK((h & kParameterIsOutput) != 0 && (h & kParameterIsHidden) != 0 && (k == 0) == ((h & kParameterIsInteger) == 0));
     }
     CHECK(P().getParameterRanges(kParamProgressLoops).def == 1.0f && P().getParameterRanges(kParamLooper).max == 5.0f);
-    CHECK(kParamProgress == 75 && kParamBypass == 80 && P().getParameterCount() == 82);
+    CHECK(kParamStep1Part == 44 && kParamSlot == 76 && kParamPiece == 79);
+    CHECK(kParamProgress == 80 && kParamBypass == 85 && P().getParameterCount() == 87);
     // Snap: the first port added after the release, at the end; a setting, 0-50 % of a loop, default 25.
-    CHECK(kParamSnap == 81 && std::strcmp(P().getParameterSymbol(kParamSnap), "snap") == 0 && P().getParameterGroupId(kParamSnap) == 2);
+    CHECK(kParamSnap == 86 && std::strcmp(P().getParameterSymbol(kParamSnap), "snap") == 0 && P().getParameterGroupId(kParamSnap) == 2);
     CHECK(P().getParameterRanges(kParamSnap).min == 0.0f && P().getParameterRanges(kParamSnap).max == 50.0f && P().getParameterRanges(kParamSnap).def == 25.0f);
     CHECK((P().getParameterHints(kParamSnap) & (kParameterIsOutput | kParameterIsHidden)) == 0 && (P().getParameterHints(kParamSnap) & kParameterIsInteger) != 0);
     static const char* kPieceSym[] = { "slot", "save", "load", "piece" };   // before Bypass, in g5_pieces
@@ -113,11 +122,11 @@ static void layout()
     CHECK(P().getParameterRanges(kParamSlot).def == 1.0f && P().getParameterRanges(kParamPiece).def == 0.0f);
     CHECK(P().getParameterRanges(kParamPiece).min == 0.0f && P().getParameterRanges(kParamPiece).max == 16.0f);
     CHECK(std::strcmp(P().getLabel(), DISTRHO_PLUGIN_NAME) == 0);
-    // groups: g1_perform 0-8, g2_tracks 9-16, g3_settings 17-23,25-33; stop_play (24) in perform
-    for (uint32_t i = 0; i < 34; ++i)
+    // groups: g1_perform 0-9, g2_tracks 10-21, g3_settings 22-28,30-38; stop_play (29) in perform
+    for (uint32_t i = 0; i < 39; ++i)
     {
         const uint32_t g = P().getParameterGroupId(i);
-        CHECK(g == (i <= 8 || i == 24 ? 0u : i <= 16 ? 1u : 2u));
+        CHECK(g == (i <= 9 || i == 29 ? 0u : i <= 21 ? 1u : 2u));
     }
     CHECK(std::strcmp(P().getPortGroupById(0).symbol, "g1_perform") == 0);
     CHECK(std::strcmp(P().getPortGroupById(1).symbol, "g2_tracks") == 0);
@@ -341,6 +350,31 @@ static void volumeProxyFollowsSelectedTrack()
     set(kParamVolume2, -20); runN(1); CHECK(hasReq(kParamVolume, -20.0f));
     gReqs.clear(); set(kParamVolume3, -30); runN(1);
     CHECK(eng().volumeDb(2) == -30.0f && !hasReq(kParamVolume, -30.0f) && gReqs.empty());
+}
+
+static void panProxyFollowsSelectedTrack()
+{
+    fresh();
+    set(kParamPan2, 40); runN(1); gReqs.clear();
+    set(kParamTrack, 2); runN(1); CHECK(hasReq(kParamPan, 40.0f));
+    set(kParamPan, -10); runN(1);
+    CHECK(P().getParameterValue(kParamPan2) == -10.0f && eng().pan(1) == -10.0f);
+    CHECK(hasReq(kParamPan2, -10.0f));
+    // the host echoes the requested value back: a no-op, no new request
+    gReqs.clear();
+    set(kParamPan2, -10); set(kParamPan, -10); runN(2);
+    CHECK(gReqs.empty() && eng().pan(1) == -10.0f);
+    // a per-track change on the selected track moves the proxy; on another track it does not
+    set(kParamPan2, -20); runN(1); CHECK(hasReq(kParamPan, -20.0f));
+    gReqs.clear(); set(kParamPan3, -30); runN(1);
+    CHECK(eng().pan(2) == -30.0f && !hasReq(kParamPan, -30.0f) && gReqs.empty());
+}
+
+static void panHardLeftSilencesTheRight()
+{
+    fresh(); recordBaseAndDub();
+    set(kParamPan1, -100); runN(10); runN(1);
+    CHECK(peak(gRight) < 1e-6f && peak(gOut) > 0.05f);
 }
 
 static void onoffFlipsSelectedAndReportsPort()
@@ -667,11 +701,14 @@ static void onAndVolumePortsFollowThePart() {
     fresh(); recordLoop(); set(kParamOn2, 0); runN(1);
     set(kParamPart, 1); CHECK(runUntil([] { return eng().part() == 1; }));
     CHECK(!eng().isOn(1));                                              // B filled from A
-    set(kParamOn2, 1); set(kParamVolume1, -12); runN(1); CHECK(eng().isOn(1) && eng().volumeDb(0) == -12.0f);
+    set(kParamOn2, 1); set(kParamVolume1, -12); set(kParamPan1, -40); runN(1);
+    CHECK(eng().isOn(1) && eng().volumeDb(0) == -12.0f && eng().pan(0) == -40.0f);
     gReqs.clear(); set(kParamPart, 0); CHECK(runUntil([] { return eng().part() == 0; }));
     CHECK(hasReq(kParamOn2, 0) && hasReq(kParamVolume1, 0) && hasReq(kParamVolume, 0));
+    CHECK(hasReq(kParamPan1, 0) && hasReq(kParamPan, 0));
     gReqs.clear(); set(kParamPart, 1); CHECK(runUntil([] { return eng().part() == 1; }));
     CHECK(hasReq(kParamOn2, 1) && hasReq(kParamVolume1, -12) && hasReq(kParamVolume, -12));
+    CHECK(hasReq(kParamPan1, -40) && hasReq(kParamPan, -40));
 }
 static void loadWithSongOnStartsInStepOnesPart() {
     fresh(); set(kParamStep1Part, 2); set(kParamSong, 1); runN(1);
@@ -802,7 +839,7 @@ static void settingsDuringALoadApplyAfter() {                      // R9: a sett
 static void controlsFollowTheLoadedPiece() {
     freshPieces(); recordLoop();
     set(kParamPart, 1); CHECK(runUntil([] { return eng().part() == 1; }));   // B, filled from A on entry
-    set(kParamVolume1, -6); press(kParamStopPlay); CHECK(runUntil(stopped));
+    set(kParamVolume1, -6); set(kParamPan1, -30); press(kParamStopPlay); CHECK(runUntil(stopped));
     set(kParamStep1Part, 1); set(kParamStep2Part, 2); set(kParamStep2Repeats, 3); set(kParamSong, 1); runN(1);
     CHECK(eng().part() == 1 && eng().songOn() && eng().volumeDb(0) == -6.0f);   // stopped: step 1's part (B)
     saveTo(2);
@@ -811,15 +848,17 @@ static void controlsFollowTheLoadedPiece() {
     CHECK(hasReq(kParamPart, 1) && hasReq(kParamSong, 1) && hasReq(kParamStep2Part, 2) && hasReq(kParamStep2Repeats, 3));
     CHECK(hasReq(kParamStepPart, 2) && hasReq(kParamStepRepeats, 3));   // the proxies show step 2
     CHECK(hasReq(kParamVolume1, -6) && hasReq(kParamPiece, 2) && eng().part() == 1 && eng().songOn());
+    CHECK(hasReq(kParamPan1, -30) && eng().pan(0) == -30.0f);
     press(kParamLoad); CHECK(plug().pieceLoading() && waitPieces());   // the load's own changes are no reason to ask
 }
 static void autoLoadOnFirstRun() {
-    freshPieces(); recordLoop(); set(kParamVolume1, -6); saveTo(2);
+    freshPieces(); recordLoop(); set(kParamVolume1, -6); set(kParamPan1, -30); saveTo(2);
     const uint32_t len = eng().loopLength();
     fresh(); set(kParamPiece, 2); runN(1);                           // a pedalboard that remembers piece 2
     CHECK(plug().pieceLoading() && waitPieces());
     CHECK(hasReq(kParamSlot, 2) && eng().loopLength() == len && eng().state(0) == ouro::TrackState::Playing && stopped());
     CHECK(hasReq(kParamVolume1, -6) && hasReq(kParamVolume, -6));    // part A both before and after: pushed all the same
+    CHECK(hasReq(kParamPan1, -30) && hasReq(kParamPan, -30));
 }
 // The result lands while the Dwarf may show page 1: it stays until the next Slot change, Save or Load (5 s: 1875 blocks).
 static void autoLoadOfABrokenSlotShowsWhy() {
@@ -1241,7 +1280,7 @@ int main()
     stopAndAutoRecSettingsReachTheEngine();
     undoRedoClearTriggers();
     trackSelectRetargets();
-    volumeProxyFollowsSelectedTrack();
+    volumeProxyFollowsSelectedTrack(); panProxyFollowsSelectedTrack(); panHardLeftSilencesTheRight();
     onoffFlipsSelectedAndReportsPort();
     settingsReachTheEngine();
     bypassSemantics();
