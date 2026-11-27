@@ -15,10 +15,11 @@ static void copyIsIndependentAndKeepsOnAndVolume() {
     Rig r; const auto a = recordBase(r, 24000, 0.1f);
     recordBaseOn(r, 1); r.lp.setOn(1, false); r.lp.setVolumeDb(0, -6.0f);
     r.lp.setOn(2, false); r.lp.setVolumeDb(2, -12.0f);                   // R6: an empty track's settings follow too
+    r.lp.setPan(0, -40); r.lp.setPan(2, 60);
     r.lp.pressRec(0); r.feed(sine(330, 0.05f, 24000)); r.lp.pressRec(0); r.silence(4800);   // A: 2 layers on track 0
     r.lp.setPart(1); r.silence(24000);
     CHECK(r.lp.part() == 1 && !r.lp.isOn(1) && r.lp.volumeDb(0) == -6.0f);
-    CHECK(!r.lp.isOn(2) && r.lp.volumeDb(2) == -12.0f);
+    CHECK(!r.lp.isOn(2) && r.lp.volumeDb(2) == -12.0f && r.lp.pan(0) == -40.0f && r.lp.pan(2) == 60.0f);
     CHECK(r.lp.layerCount(0) == 1 && r.lp.canUndo(0) && !r.lp.canRedo(0));
     r.lp.pressRec(0); r.feed(sine(660, 0.05f, 24000)); r.lp.pressRec(0); r.silence(4800);   // B changes
     const auto b = r.settle();
@@ -243,9 +244,11 @@ static void newPartTakesOnAndVolumeFromThePartLeft() {
     Rig r; recordBase(r, 24000, 0.1f); recordBaseOn(r, 2);
     r.lp.setVolumeDb(0, -6.0f); r.lp.setOn(1, false); r.lp.setVolumeDb(1, -12.0f);   // track 1 empty
     r.lp.setOn(2, false); r.lp.setVolumeDb(2, -3.0f);
+    r.lp.setPan(0, -30); r.lp.setPan(1, 20); r.lp.setPan(2, 70);
     r.lp.newPart(2); r.silence(24000 - r.lp.position());
     CHECK(r.lp.part() == 1 && r.lp.volumeDb(0) == -6.0f && !r.lp.isOn(1) && r.lp.volumeDb(1) == -12.0f);
     CHECK(r.lp.isOn(2) && r.lp.volumeDb(2) == -3.0f);                    // forced on: its recording is heard
+    CHECK(r.lp.pan(0) == -30.0f && r.lp.pan(1) == 20.0f && r.lp.pan(2) == 70.0f);
 }
 static void newPartToAPartWithAudioIsAPlainSwitch() {
     Rig r; recordBase(r, 24000, 0.1f); r.lp.setPart(1); r.silence(24000);

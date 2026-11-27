@@ -5,7 +5,7 @@
 
 namespace ouro {
 // What a saved piece holds besides the audio. No I/O here.
-struct PieceTrack { uint32_t len = 0; float volDb = 0.0f; bool on = true; };
+struct PieceTrack { uint32_t len = 0; float volDb = 0.0f; bool on = true; float pan = 0.0f; };   // pan: -100..100
 struct PieceMeta {
     uint32_t rate = 0, loop = 0, bars = 1;     // sample rate, L, the first loop's bars
     float bpm = 0.0f;                          // 0: unknown

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 
 // The per-sample loops over a part's tracks, unrolled. Left to itself GCC unrolls them or not as unrelated code grows,
@@ -206,7 +207,7 @@ public:
             const uint32_t h = histW_;
             hist_[h] = x;
             if (++histW_ == histLen_) histW_ = 0;
-            float y = dry_.next(dryTo, ramp_) * x, used = 0.0f;
+            float yL = dry_.next(dryTo, ramp_) * x, yR = yL, used = 0.0f;
             if (recTrack_ >= 0) {                        // first recording, into an empty buffer (see startFirst)
                 // closeFirst() rewrites the last D. fadeInGain(rec_), over recFadeIn_ (0 after a lead-in). Refused
                 // (memory full), x is not recorded: the next sample closes the loop at rec_.
@@ -216,11 +217,16 @@ public:
                 }
             } else if (L_ && tp_ != Transport::Stopped) {   // stopped: only the dry path, nothing moves
                 Part& P = cur();                         // the current part's tracks (a switch below changes it)
-                float wet = 0.0f;
-                OURO_UNROLL for (Track& tr : P) wet += play(tr);   // read before write: the player hears the dry path
-                if (xf_) wet = crossfade(wet);           // a retrigger's 3 ms; else only this test
-                if (out_ >= 0) wet += finishOut(x, used);   // a switch's outgoing part; else only this test
-                y += lg_.next() * wet;
+                float wetL = 0.0f, wetR = 0.0f;
+                OURO_UNROLL for (Track& tr : P) {        // read before write: the player hears the dry path
+                    const float v = play(tr);
+                    wetL += v * tr.pl.next(tr.panL, ramp_);
+                    wetR += v * tr.pr.next(tr.panR, ramp_);
+                }
+                if (xf_) crossfade(wetL, wetR);          // a retrigger's 3 ms; else only this test
+                if (out_ >= 0) finishOut(x, used, wetL, wetR);   // a switch's outgoing part; else only this test
+                const float g = lg_.next();
+                yL += g * wetL; yR += g * wetR;
                 OURO_UNROLL for (Track& tr : P)          // tails and fades first: the one track
                     if (tr.tailEnd || tr.fade.left) used += writeOut(tr, x);
                 OURO_UNROLL for (Track& tr : P) if (writing(tr)) used += writeIn(tr, x, used);   // recording: the rest
@@ -231,8 +237,8 @@ public:
                 if (tp_ == Transport::Stopping && lg_.ended() && !overlap()) { at_ = i + 1; park(); at_ = 0; }
             }
             histUsed_[h] = used;
-            const float o = softclip(kCentre * y);
-            outL[i] = o; outR[i] = o;
+            outL[i] = softclip(kCentre * yL);
+            outR[i] = softclip(kCentre * yR);
         }
         if (gValid_) modPh_ = phaseIn(modPh_ + n, spb_);  // MOD's grid moves on: once per block, never with Sync off
     }
@@ -575,10 +581,25 @@ public:
         ++changes_;
     }
     float volumeDb(int t) const { return inRange(t) ? cur()[t].volDb : 0.0f; }
+    // Constant power: theta = (pan / 100 + 1) pi/4, left cos, right sin; in mono units (x sqrt 2: centre 1 each, kCentre
+    // is the mix's last gain). Clamped to -100..100; NaN is centre (a bit test: the build's -ffast-math drops x != x).
+    void setPan(int t, float pan) {
+        if (!inRange(t)) return;
+        uint32_t bits; std::memcpy(&bits, &pan, sizeof bits);
+        pan = (bits & 0x7fffffffu) > 0x7f800000u ? 0.0f : std::max(-100.0f, std::min(pan, 100.0f));
+        Track& tr = cur()[t];
+        if (pan == tr.pan) return;
+        const double th = (double(pan) / 100.0 + 1.0) * M_PI / 4.0;   // double: the centre lands on exactly 1.0f
+        tr.pan = pan;
+        tr.panL = float(std::sqrt(2.0) * std::cos(th));
+        tr.panR = float(std::sqrt(2.0) * std::sin(th));
+        ++changes_;
+    }
+    float pan(int t) const { return inRange(t) ? cur()[t].pan : 0.0f; }
     void setDryGain(float g) { dryGain_ = g; }          // dryGain(Dry's dB)
     void setBypass(bool on) { bypass_ = on; }            // mutes the loops (they keep running); dry is unchanged
     void snapGains() {                                   // jump every gain to its target (first run after load)
-        for (Track& tr : cur()) tr.gain.snap(target(tr));
+        for (Track& tr : cur()) { tr.gain.snap(target(tr)); snapPan(tr); }
         dry_.snap(dryGain_);
     }
 
@@ -699,7 +720,7 @@ public:
             for (int t = 0; t < kTracks; ++t) {
                 const Track& s = parts_[p][t];
                 copy(snap_[p][t], s);
-                m.track[p][t] = {s.state == TrackState::Empty ? 0 : s.len, s.volDb, s.on};
+                m.track[p][t] = {s.state == TrackState::Empty ? 0 : s.len, s.volDb, s.on, s.pan};
             }
         m.rate = uint32_t(std::lround(sr_)); m.loop = L_; m.bars = bars_; m.part = part_; m.song = song_;
         for (int i = 0; i < kSteps; ++i) { m.stepPart[i] = steps_[i].part; m.stepReps[i] = steps_[i].reps; }
@@ -763,6 +784,7 @@ public:
                 cur()[t].state = cur()[t].len ? TrackState::Playing : TrackState::Empty;
                 setOn(t, m.track[p][t].on);
                 setVolumeDb(t, m.track[p][t].volDb);
+                setPan(t, m.track[p][t].pan);
             }
         }
         part_ = m.part; cp_ = &parts_[part_];
@@ -826,6 +848,9 @@ private:
         uint32_t tailAt = 0;             // where: the playhead, on the timeline a retrigger leaves (see retrigger())
         Ramp gain;                       // output gain, towards target()
         float volDb = 0.0f, vol = 1.0f;  // volume in dB and linear
+        float pan = 0.0f;                // -100 (left) .. 100 (right)
+        float panL = 1.0f, panR = 1.0f;  // its gains in mono units (centre: 1 each), what pl and pr glide to
+        Ramp pl{1.0f, 1.0f}, pr{1.0f, 1.0f};
         bool on = true;
         bool baseUndone = false;         // the base is on top of the redo stack
     };
@@ -837,6 +862,7 @@ private:
     bool valid(int t) const { return enabled_ && inRange(t); }
     float fadeInGain(uint32_t i) const { return i < fadeIn_ ? float(i) / float(fadeIn_) : 1.0f; }
     static bool writing(const Track& tr) { return tr.state == TrackState::Recording || tr.state == TrackState::Overdubbing; }
+    static void snapPan(Track& tr) { tr.pl.snap(tr.panL); tr.pr.snap(tr.panR); }
     float target(const Track& tr) const {                // no branches (per sample for every track): & not &&, vol read
         const float v = tr.vol;
         return (tr.state != TrackState::Empty) & tr.on & !bypass_ ? v : 0.0f;
@@ -937,7 +963,7 @@ private:
         if (song_) { step_ = -1; songNext(); }
         if (since) { advance(since); pos_ = (pos_ + since) % L_; }   // stopped: L_ is set
         tp_ = Transport::Running;
-        for (Track& tr : cur()) tr.gain.snap(target(tr));
+        for (Track& tr : cur()) { tr.gain.snap(target(tr)); snapPan(tr); }   // a pan set while stopped holds at once
         lg_.v = 0.0f;
         lg_.start(true, 0, fadeIn_);
         if (startRec_ >= 0) {
@@ -976,14 +1002,16 @@ private:
         xf_ = fadeIn_;
     }
     // Per sample while a retrigger's crossfade runs: linear, the new positions in as a fade-in, the old ones out.
-    float crossfade(float wet) {
+    void crossfade(float& wetL, float& wetR) {           // each old read on its track's side
         const float g = float(xf_--) / float(fadeIn_);
-        float old = 0.0f;
+        float oldL = 0.0f, oldR = 0.0f;
         for (Track& tr : cur()) {
-            old += tr.gain.v * tr.buf.get(pool_, tr.xpos);
+            const float v = tr.gain.v * tr.buf.get(pool_, tr.xpos);
+            oldL += v * tr.pl.v; oldR += v * tr.pr.v;
             if (++tr.xpos == tr.len) tr.xpos = 0;
         }
-        return (1.0f - g) * wet + g * old;
+        wetL = (1.0f - g) * wetL + g * oldL;
+        wetR = (1.0f - g) * wetR + g * oldR;
     }
 
     // The bar grid at the next sample; false if there is none (Sync off, or no valid grid). ph: samples since the last
@@ -1259,19 +1287,20 @@ private:
     // Per sample while a switch's outgoing part finishes (see switchPart()): it ramps out, its pending ops and punch-out
     // fades go on (their share of the input counts in used: a copy's echo does not), its playheads move on. Once none of
     // its tracks sounds or writes, it freezes.
-    float finishOut(float x, float& used) {
-        float wet = 0.0f;
+    void finishOut(float x, float& used, float& wetL, float& wetR) {   // adds to wetL, wetR, each track on its side
         bool busy = false;
         for (Track& tr : parts_[out_]) {
             const float adj = commit(tr);
             const float g = tr.gain.next(0.0f, fadeIn_);     // under the new part's fade-in (see switchPart())
-            if (g != 0.0f) wet += g * (tr.buf.get(pool_, tr.pos) + adj);
+            if (g != 0.0f) {
+                const float v = g * (tr.buf.get(pool_, tr.pos) + adj);
+                wetL += v * tr.pl.v; wetR += v * tr.pr.v;
+            }
             used += writeOut(tr, x);
             if (tr.len && ++tr.pos == tr.len) tr.pos = 0;
             busy = busy || g != 0.0f || tr.fade.left || tr.tailEnd;
         }
         if (!busy) freeze(out_);
-        return wet;
     }
     // Applies the pending ops that owe the playhead. Returns what holds back their change during their ramp.
     // A recording onto the loop reads ahead of its writer: silence, as its buffer started empty (startDub()).
@@ -1577,6 +1606,7 @@ private:
             if (tr.len) jump(tr, (tr.len - tr.phase) % tr.len);   // the track's beginning: base phase 0
             const float g = target(tr);                  // from 0, as Ramp::next() would start it, over fadeIn_
             tr.gain = Ramp{0.0f, g, g / float(fadeIn_), fadeIn_};
+            snapPan(tr);
         }
         if (L_ && tp_ != Transport::Stopped) out_ = from; else freeze(from);
         if (t >= 0) {
@@ -1590,7 +1620,7 @@ private:
     // same into d while s's own goes on (an echo: the input's share counts once, in s). An empty s, or audio false (a
     // new part's track and those above), gives d only its on/off and volume.
     void copy(Track& d, const Track& s, bool audio = true) {
-        d.on = s.on; d.vol = s.vol; d.volDb = s.volDb;
+        d.on = s.on; d.vol = s.vol; d.volDb = s.volDb; d.pan = s.pan; d.panL = s.panL; d.panR = s.panR;
         if (!audio || s.state == TrackState::Empty) return;
         drop(d);                                         // a base kept for redo goes: the part counted as empty
         d.buf.shareFrom(pool_, s.buf);

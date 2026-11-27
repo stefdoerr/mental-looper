@@ -114,7 +114,7 @@ static void snapshotMetaHoldsTheMix() {
     Rig r; recordBase(r, 24000, 0.2f);
     r.lp.setPart(1); r.silence(24000);                                   // B: a copy of A
     recordBaseOn(r, 2); r.silence(1000);
-    r.lp.setVolumeDb(2, -6.0f); r.lp.setOn(3, false);
+    r.lp.setVolumeDb(2, -6.0f); r.lp.setOn(3, false); r.lp.setPan(2, -50.0f);
     r.lp.setStep(0, 1, 2); r.lp.setSong(true);
     ouro::PieceMeta m; m.bpm = 120.0f;
     CHECK(r.lp.takeSnapshot(m));
@@ -126,6 +126,7 @@ static void snapshotMetaHoldsTheMix() {
         CHECK(m.track[1][t].volDb == (t == 2 ? -6.0f : 0.0f) && m.track[1][t].on == (t != 3));
         CHECK(m.track[0][t].len == (t == 0 ? 24000u : 0u) && m.track[0][t].on && m.track[0][t].volDb == 0.0f);
         CHECK(m.track[2][t].len == 0 && m.track[3][t].len == 0);
+        for (int p = 0; p < 4; ++p) CHECK(m.track[p][t].pan == (p == 1 && t == 2 ? -50.0f : 0.0f));
     }
     CHECK(m.track[1][0].len == 24000 && m.track[1][2].len == 24000);
     r.lp.dropSnapshot();
@@ -137,7 +138,7 @@ static void importPlaysBackExactly() {
     a.lp.pressRec(0); a.feed(sine(330, 0.05f, 12000)); a.lp.pressRec(0);   // a layer on A1
     a.silence((33000 - a.lp.position()) % 24000);                     // to position 9000
     a.lp.pressRec(1); a.feed(sine(550, 0.1f, 48000)); a.lp.pressRec(1);    // A2: 2 L from mid-loop
-    a.lp.setVolumeDb(1, -6.0f);
+    a.lp.setVolumeDb(1, -6.0f); a.lp.setPan(1, 40.0f);
     a.lp.setPart(1); a.silence(48000);                                     // B: a copy of A
     recordBaseOn(a, 2, 0.1f, 880.0); a.lp.setOn(3, false);
     a.lp.pressRec(1); a.feed(sine(660, 0.05f, 6000)); a.lp.pressRec(1); a.silence(1000);
@@ -152,6 +153,7 @@ static void importPlaysBackExactly() {
         for (int t = 0; t < 4; ++t) {
             CHECK(b.lp.trackLength(t) == a.lp.trackLength(t) && b.lp.trackLength(t) == m.track[p][t].len);
             CHECK(b.lp.undoDepth(t) == 0 && b.lp.isOn(t) == a.lp.isOn(t) && b.lp.volumeDb(t) == a.lp.volumeDb(t));
+            CHECK(b.lp.pan(t) == a.lp.pan(t));
         }
         if (p == 1) { a.lp.stop(ouro::StopMode::Instant); a.silence(2000); }
         const auto pa = a.passFromTheTop(), pb = b.passFromTheTop();
@@ -186,6 +188,8 @@ static void changesCountsWhatASaveWrites() {
     r.lp.undo(0); CHECK(rose());
     r.lp.setVolumeDb(0, -3.0f); CHECK(rose());
     r.lp.setVolumeDb(0, -3.0f); CHECK(!rose());
+    r.lp.setPan(0, 25.0f); CHECK(rose());
+    r.lp.setPan(0, 25.0f); CHECK(!rose());
     r.lp.setStep(1, 1, 2); CHECK(rose());
     r.lp.setStep(1, 1, 2); CHECK(!rose());
     r.lp.setPart(1); r.silence(24000); CHECK(r.lp.part() == 1 && rose());   // a copy on entry
