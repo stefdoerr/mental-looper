@@ -91,7 +91,8 @@ static void softClipOnlyAboveKnee() {
         for (uint32_t i = 0; i < 24064; ++i) err = std::max(err, std::fabs(ab[i] - (a[i] + b[i])));
         CHECK(err < 1e-6f && peak(ab) > 0.5f);
     }
-    {   // four tracks of amplitude 0.4 at +6 dB: |out| <= 1 everywhere, and samples whose raw sum < knee are unchanged
+    {   // four tracks of amplitude 0.4 at +6 dB: each side within +-1, and samples whose raw sum at kCentre is below the
+        // knee unchanged (the raw sides: out, in mono units, would hide the clip)
         Rig r; r.lp.setTailMs(0); recordBase(r, 24064, 0.4f);
         for (int t = 1; t < 4; ++t) recordBaseOn(r, t, 0.4f, 220.0 + 110.0 * t);
         const float g = std::pow(10.0f, 6.0f / 20.0f);
@@ -101,13 +102,14 @@ static void softClipOnlyAboveKnee() {
             for (uint32_t i = 0; i < 24064; ++i) raw[i] += g * s[i];
         }
         for (int t = 0; t < 4; ++t) { r.lp.setOn(t, true); r.lp.setVolumeDb(t, 6.0f); }
-        auto out = r.settle();
+        r.settle(); const auto lr = r.loopImageLR();
         uint32_t below = 0, above = 0; float err = 0.0f;
         for (uint32_t i = 0; i < 24064; ++i) {
-            if (std::fabs(raw[i]) < ouro::kSoftClipKnee) { ++below; err = std::max(err, std::fabs(out[i] - raw[i])); }
+            const float c = ouro::kCentre * raw[i];
+            if (std::fabs(c) < ouro::kSoftClipKnee) { ++below; err = std::max(err, std::fabs(lr.first[i] - c)); }
             else ++above;
         }
-        CHECK(peak(out) <= 1.0f && err < 1e-5f && below > 1000 && above > 1000);
+        CHECK(peak(lr.first) <= 1.0f && maxAbsDiff(lr.first, lr.second) == 0.0f && err < 1e-5f && below > 1000 && above > 1000);
     }
 }
 static void dryAndBypass() {
@@ -167,10 +169,10 @@ static void offTrackStillRecords() {
 }
 static void disabledEngineOutputsDryOnly() {                        // init failed: the dry path only, actions ignored
     ouro::Looper lp; CHECK(!lp.init(1.0e12, 128));
-    float in[128], out[128]; std::fill(in, in + 128, 0.3f);
-    lp.process(in, out, 128); CHECK(peak(std::vector<float>(out, out + 128)) == 0.0f);
-    lp.setDryGain(1.0f); lp.snapGains(); lp.pressRec(0); lp.process(in, out, 128);
-    CHECK(maxAbsDiff(std::vector<float>(out, out + 128), std::vector<float>(in, in + 128)) == 0.0f);
+    float in[128], out[128], outR[128]; std::fill(in, in + 128, 0.3f);
+    lp.process(in, out, outR, 128); CHECK(peak(std::vector<float>(out, out + 128)) == 0.0f && peak(std::vector<float>(outR, outR + 128)) == 0.0f);
+    lp.setDryGain(1.0f); lp.snapGains(); lp.pressRec(0); lp.process(in, out, outR, 128);
+    for (int i = 0; i < 128; ++i) CHECK(out[i] == ouro::kCentre * in[i] && outR[i] == out[i]);   // dry: a centred source
     CHECK(lp.state(0) == ouro::TrackState::Empty);
 }
 static void stressRandomPresses(float trigMs, bool recToDub) {     // Review Focus 3
@@ -195,9 +197,10 @@ static void stressRandomPresses(float trigMs, bool recToDub) {     // Review Foc
         else if (a < 16) r.lp.toggleOn(t);
         else if (a < 18) r.lp.clearTrack(t);
         else if (a < 19) r.lp.clearAll();
-        const size_t from = r.out.size();
+        const size_t from = r.left.size();
         r.feed(slice(in, b * B, (b + 1) * B));
-        for (size_t i = from; i < r.out.size(); ++i) bounded &= std::isfinite(r.out[i]) && std::fabs(r.out[i]) <= 1.0f;
+        for (size_t i = from; i < r.left.size(); ++i)                // the raw sides: out is in mono units
+            bounded &= std::isfinite(r.left[i]) && std::fabs(r.left[i]) <= 1.0f && std::isfinite(r.right[i]) && std::fabs(r.right[i]) <= 1.0f;
         bool live = false;
         for (int u = 0; u < ouro::kTracks; ++u) {
             const ouro::TrackState s = r.lp.state(u);

@@ -81,9 +81,9 @@ static void maxLengthAutoCloses() {
 }
 static void initFailureIsSafe() {                                   // Review Focus 4
     ouro::Looper lp; CHECK(!lp.init(1.0e12, 128)); CHECK(!lp.enabled());
-    float in[128], out[128]; std::fill(in, in + 128, 0.3f);
-    lp.pressRec(0); lp.process(in, out, 128);
-    CHECK(out[0] == 0.0f && lp.state(0) == ouro::TrackState::Empty);
+    float in[128], out[128], outR[128]; std::fill(in, in + 128, 0.3f);
+    lp.pressRec(0); lp.process(in, out, outR, 128);
+    CHECK(out[0] == 0.0f && outR[0] == 0.0f && lp.state(0) == ouro::TrackState::Empty);
 }
 
 int main() {

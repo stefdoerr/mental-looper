@@ -35,20 +35,22 @@ static const ouro::Looper& eng() { return plug().engine(); }
 
 // Process vec in 128-frame blocks into gOut. gOut is prefilled with a nonzero
 // sentinel so a run() that never writes its output fails the silence checks.
-static std::vector<float> gOut, gClick;                    // the loop output and the Click output
+static std::vector<float> gOut, gRight, gClick;            // the loops' left and right outputs, the Click output
 static void run(PluginExporter& plugin, const std::vector<float>& vec)
 {
     gOut.assign(vec.size(), 0.777f);
+    gRight.assign(vec.size(), 0.777f);
     gClick.assign(vec.size(), 0.777f);
     for (size_t i = 0; i < vec.size(); i += 128)
     {
         const uint32_t len = static_cast<uint32_t>(std::min<size_t>(128, vec.size() - i));
         const float* inputs[1]  = { vec.data() + i };
-        float*       outputs[2] = { gOut.data() + i, gClick.data() + i };
+        float*       outputs[3] = { gOut.data() + i, gRight.data() + i, gClick.data() + i };
         plugin.run(inputs, outputs, len);
     }
 }
 static void runN(int k) { run(P(), sine(220, 0.1f, 128u * k)); }
+static std::vector<float> centred(std::vector<float> v) { for (float& x : v) x *= ouro::kCentre; return v; }   // dry on a side
 
 // Base of 24064 samples on track 0, then a 161-block overdub, via kParamRec presses. They are 160 blocks apart, past
 // B's Double-Tap window (150 blocks), so none is a double-tap, and the last one's window has passed at the end.
@@ -144,15 +146,17 @@ static void layout()
     }
 }
 
-static void silentAndMono()
+static void silentAndStereo()
 {
     fresh();
-    CHECK(DISTRHO_PLUGIN_NUM_INPUTS == 1 && DISTRHO_PLUGIN_NUM_OUTPUTS == 2);   // the loops, then the click
-    CHECK(std::strcmp(P().getAudioPort(false, 1).symbol, "click_out") == 0 && P().getAudioPort(false, 1).groupId == kPortGroupNone);
-    CHECK(std::strcmp(P().getAudioPort(false, 0).symbol, "audio_out_1") == 0 && P().getAudioPort(false, 0).groupId == kPortGroupMono);
+    CHECK(DISTRHO_PLUGIN_NUM_INPUTS == 1 && DISTRHO_PLUGIN_NUM_OUTPUTS == 3);   // the loops (left, right), then the click
+    CHECK(std::strcmp(P().getAudioPort(false, 2).symbol, "click_out") == 0 && P().getAudioPort(false, 2).groupId == kPortGroupNone);
+    CHECK(std::strcmp(P().getAudioPort(false, 0).symbol, "audio_out_1") == 0 && P().getAudioPort(false, 0).groupId == kPortGroupStereo);
+    CHECK(std::strcmp(P().getAudioPort(false, 1).symbol, "audio_out_2") == 0 && P().getAudioPort(false, 1).groupId == kPortGroupStereo);
+    CHECK(P().getAudioPort(true, 0).groupId == kPortGroupMono);
     P().activate();
     run(P(), sine(220, 0.1f, 4800));        // nothing recorded, Dry off -> silence
-    CHECK(peak(gOut) == 0.0f && peak(gClick) == 0.0f);
+    CHECK(peak(gOut) == 0.0f && peak(gRight) == 0.0f && peak(gClick) == 0.0f);
 }
 
 static void recActsOnRisingEdgeOnly()
@@ -369,7 +373,7 @@ static void bypassSemantics()      // replaces the template's test_bypass
     {
         fresh();
         set(kParamDry, dry ? -6.0f : -60.0f);
-        const float g = dry ? ouro::dryGain(-6.0f) : 0.0f;
+        const float g = dry ? ouro::kCentre * ouro::dryGain(-6.0f) : 0.0f;   // on a side: a centred source
         size_t pos = 0;
         std::vector<float> out;
         auto feed = [&](size_t n) {
@@ -398,7 +402,8 @@ static void bypassSemantics()      // replaces the template's test_bypass
 static void savedValuesSnapOnLoad()                               // Review Focus 2
 {
     fresh(); set(kParamDry, 0.0f); P().activate();
-    auto s = sine(220, 0.1f, 128); run(P(), s); CHECK(maxAbsDiff(gOut, s) < 1e-7f);   // no ramp from 0
+    auto s = sine(220, 0.1f, 128); run(P(), s);
+    CHECK(maxAbsDiff(gOut, centred(s)) < 1e-7f && gRight == gOut);   // no ramp from 0
 }
 
 static void reactivateResets()                                    // Review Focus 1
@@ -418,7 +423,7 @@ static void disabledEngineStillPassesDry()                        // Review Focu
     CHECK(!eng().enabled());
     set(kParamDry, 0.0f); P().activate();
     auto s = sine(220, 0.1f, 512); run(P(), s);
-    CHECK(maxAbsDiff(gOut, s) < 1e-7f);
+    CHECK(maxAbsDiff(gOut, centred(s)) < 1e-7f && gRight == gOut);
     set(kParamRec, 1); runN(1); CHECK(eng().state(0) == ouro::TrackState::Empty);
     set(kParamDry, -60.0f); P().deactivate(); P().activate(); run(P(), s); CHECK(peak(gOut) == 0.0f);
 }
@@ -779,10 +784,10 @@ static void dryLevelHoldsThroughALoad() {                         // the lent bl
     freshPieces(); set(kParamDry, -6.0f); recordLoop(); saveTo(2);
     press(kParamStopPlay); CHECK(runUntil(stopped));
     std::vector<float> want = sine(220, 0.1f, 128);                  // what runN(1) feeds
-    for (float& v : want) v *= ouro::dryGain(-6.0f);
+    for (float& v : want) v *= ouro::kCentre * ouro::dryGain(-6.0f);
     set(kParamLoad, 1); runN(1); set(kParamLoad, 0); CHECK(plug().pieceLoading());
     bool level = true;
-    CHECK(waitFor([&] { level = level && maxAbsDiff(gOut, want) < 1e-6f; return !plug().pieceLoading(); }));
+    CHECK(waitFor([&] { level = level && maxAbsDiff(gOut, want) < 1e-6f && gRight == gOut; return !plug().pieceLoading(); }));
     CHECK(level); CHECK(stopped()); CHECK(plug().loadedPiece() == 2);
 }
 static void settingsDuringALoadApplyAfter() {                      // R9: a setting waits for the engine, not dropped
@@ -791,7 +796,7 @@ static void settingsDuringALoadApplyAfter() {                      // R9: a sett
     set(kParamDry, 0.0f); set(kParamPart, 2); runN(1);               // during the load
     CHECK(waitPieces() && stopped());
     const std::vector<float> s = sine(220, 0.1f, 4800); run(P(), s);
-    CHECK(maxAbsDiff(slice(gOut, 2400, 4800), slice(s, 2400, 4800)) < 1e-6f);   // stopped: the dry input alone
+    CHECK(maxAbsDiff(slice(gOut, 2400, 4800), slice(centred(s), 2400, 4800)) < 1e-6f);   // stopped: the dry input alone
     CHECK(eng().part() == 0 && P().getParameterValue(kParamPart) == 0.0f);       // Part is the piece's: dropped
 }
 static void controlsFollowTheLoadedPiece() {
@@ -1204,7 +1209,7 @@ int main()
     d_nextCanRequestParameterValueChanges = true;
 
     layout();
-    silentAndMono();
+    silentAndStereo();
     recActsOnRisingEdgeOnly();
     holdBUndoesOneLayerPerHold(); holdBDuringAnOverdubUndoesIt(); holdBAfterRecDubKeepsTheRecording();
     holdBOnAnArmedEmptyTrackKeepsTheArm(); redoAfterHoldsBringsBackOnlyTheLast(); holdBFromStoppedStartsThenUndoes();

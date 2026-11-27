@@ -2,29 +2,49 @@
 #include "signals.hpp"
 #include "test_util.hpp"
 #include "dsp/Looper.hpp"
+#include <utility>
 #include <vector>
 
-// Drives a Looper in block-sized process() calls and records every output sample.
+// Drives a Looper in block-sized process() calls and records every output sample. left and right are the raw sides;
+// out is the left side over kCentre, in mono units: with every track centred and below the knee, the mix as before
+// panning existed.
 struct Rig {                                         // trigger latency forced to 0 unless a test sets it
-    ouro::Looper lp; double sr; uint32_t block; std::vector<float> out;
+    ouro::Looper lp; double sr; uint32_t block; std::vector<float> out, left, right;
 
     explicit Rig(double rate = 48000.0, uint32_t blockSize = 128, size_t poolBytes = 0) : sr(rate), block(blockSize) {
         lp.init(sr, block, poolBytes);              // 0: the default pool
         lp.setTriggerLatencyMs(0.0f);
     }
-    void feed(const std::vector<float>& in) {        // block-sized process() calls; appends to out
-        std::vector<float> o(block);
-        for (size_t i = 0; i < in.size(); i += block) {
-            const uint32_t n = uint32_t(std::min<size_t>(block, in.size() - i));
-            lp.process(in.data() + i, o.data(), n);
-            out.insert(out.end(), o.begin(), o.begin() + n);
-        }
+    void processBlock(const float* in, uint32_t n) { // one process() call; appends to left, right and out
+        std::vector<float> l(n), r(n);
+        lp.process(in, l.data(), r.data(), n);
+        left.insert(left.end(), l.begin(), l.end());
+        right.insert(right.end(), r.begin(), r.end());
+        for (float v : l) out.push_back(v / ouro::kCentre);
+    }
+    void feed(const std::vector<float>& in) {        // block-sized process() calls
+        for (size_t i = 0; i < in.size(); i += block)
+            processBlock(in.data() + i, uint32_t(std::min<size_t>(block, in.size() - i)));
     }
     void silence(uint32_t n) { feed(std::vector<float>(n, 0.0f)); }
     std::vector<float> capture(uint32_t n) {         // feed n zeros, return those outputs
         const size_t from = out.size();
         silence(n);
         return slice(out, from, out.size());
+    }
+    std::pair<std::vector<float>, std::vector<float>> captureLR(uint32_t n) {   // feed n zeros: raw left, right
+        const size_t from = left.size();
+        silence(n);
+        return {slice(left, from, left.size()), slice(right, from, right.size())};
+    }
+    std::pair<std::vector<float>, std::vector<float>> loopImageLR() {   // loopImage(), raw left and right
+        const uint32_t L = lp.loopLength();
+        std::vector<float> l(L), r(L);
+        if (L == 0) return {l, r};
+        const uint32_t p0 = lp.position();
+        auto o = captureLR(L);
+        for (uint32_t i = 0; i < L; ++i) { l[(p0 + i) % L] = o.first[i]; r[(p0 + i) % L] = o.second[i]; }
+        return {l, r};
     }
     std::vector<float> loopImage() {                 // one pass of silence, indexed by loop position
         const uint32_t L = lp.loopLength();
@@ -55,12 +75,10 @@ struct SyncRig : Rig {
     using Rig::Rig;
     void grid() { lp.setGrid(valid, playing, spb, phase == 0.0 ? 0.0 : spb - phase); }
     void feedSync(const std::vector<float>& in) {
-        std::vector<float> o(block);
         for (size_t i = 0; i < in.size(); i += block) {
             const uint32_t n = uint32_t(std::min<size_t>(block, in.size() - i));
             grid();
-            lp.process(in.data() + i, o.data(), n);
-            out.insert(out.end(), o.begin(), o.begin() + n);
+            processBlock(in.data() + i, n);
             if (playing) phase = std::fmod(phase + n, spb);
         }
     }

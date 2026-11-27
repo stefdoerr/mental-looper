@@ -219,12 +219,12 @@ protected:
 
     void initAudioPort(bool input, uint32_t index, AudioPort& port) override
     {
-        if (!input && index == 1)               // the click, on its own output (ttl symbol lv2_click_out)
+        if (!input && index == 2)               // the click, on its own output (ttl symbol lv2_click_out)
         {
             port.name = "Click"; port.symbol = "click_out"; port.groupId = kPortGroupNone;
             return;
         }
-        port.groupId = kPortGroupMono;
+        port.groupId = input ? kPortGroupMono : kPortGroupStereo;   // the loops: left, right
         Plugin::initAudioPort(input, index, port);
     }
 
@@ -430,9 +430,13 @@ protected:
                 fTapPending = fCRestart = false; fHeld = on(kParamStopClear); fDone = true;
                 fBHeld = on(kParamRec); fBDone = true; fBTapPending = false;
                 fClickAt = -1.0;                // no new tick (a running one ends)
-                if (!fLent) fEngine.process(inputs[0], outputs[0], frames);   // the Instant stop ramps out
-                else for (uint32_t i = 0; i < frames; ++i) outputs[0][i] = fDryGain * inputs[0][i];
-                renderClick(outputs[1], frames);
+                if (!fLent) fEngine.process(inputs[0], outputs[0], outputs[1], frames);   // the Instant stop ramps out
+                else for (uint32_t i = 0; i < frames; ++i)   // the input read first: it may share an output's buffer
+                {
+                    const float y = ouro::kCentre * (fDryGain * inputs[0][i]);   // a centred source, as the engine's dry
+                    outputs[0][i] = y; outputs[1][i] = y;
+                }
+                renderClick(outputs[2], frames);
                 fDrawAcc += frames;
                 if (fDrawAcc >= 960) { fDrawAcc %= 960; drawWidgets(); }
                 return;
@@ -797,8 +801,8 @@ protected:
         fFirst = false;
 
         if (fWasFirst) fEngine.snapGains();
-        fEngine.process(inputs[0], outputs[0], frames);
-        renderClick(outputs[1], frames);        // after the engine: an output may share the input's buffer
+        fEngine.process(inputs[0], outputs[0], outputs[1], frames);
+        renderClick(outputs[2], frames);        // after the engine: an output may share the input's buffer
 
         // The engine moves Part (the song, Clear All) and Song (a hand on Part turns it off): the ports follow. Part
         // shows the part to play next, a queued one included. After a switch, On 1-4, Volume 1-4 and Volume show the

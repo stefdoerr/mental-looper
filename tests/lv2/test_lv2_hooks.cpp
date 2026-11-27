@@ -66,7 +66,7 @@ static const LV2_Feature* const fullFeatures[] = { &gOptionsFeature, &gMapFeatur
 
 static std::string bundleDir;
 static int portIndex(const std::string& ttlPath, const std::string& symbol);
-static float gIn[128], gOut[128], gClick[128], gPorts[128];  // gPorts[i]: port i's lv2:default
+static float gIn[128], gOut[128], gRight[128], gClick[128], gPorts[128];  // gPorts[i]: port i's lv2:default
 static LV2_Atom_Sequence gEvents = { { sizeof(LV2_Atom_Sequence_Body), 0 }, { 0, 0 } };  // lv2_events_in: empty
 
 // Each control port's lv2:default, from the generated TTL next to the .so.
@@ -88,10 +88,11 @@ static void readDefaults(const std::string& ttlPath)
 static void connectAll(const LV2_Descriptor* d, LV2_Handle h)
 {
     d->connect_port(h, 0, gIn);
-    d->connect_port(h, 1, gOut);
-    d->connect_port(h, 2, gClick);     // the Click output
-    d->connect_port(h, 3, &gEvents);   // DPF's events-in port (time position), before the parameters
-    for (uint32_t i = 4; i < 128; ++i)
+    d->connect_port(h, 1, gOut);       // the loops, left
+    d->connect_port(h, 2, gRight);     // the loops, right
+    d->connect_port(h, 3, gClick);     // the Click output
+    d->connect_port(h, 4, &gEvents);   // DPF's events-in port (time position), before the parameters
+    for (uint32_t i = 5; i < 128; ++i)
         d->connect_port(h, i, &gPorts[i]);
 }
 
@@ -271,7 +272,7 @@ static void widgetRedrawsWhenProgressMoves(const LV2_Descriptor* d, const std::s
 {
     gDraws.clear();
     const int rec = portIndex(ttlPath, "rec");
-    CHECK(rec == 4);                       // after audio in, loop out, click out and events in
+    CHECK(rec == 5);                       // after audio in, loop out left and right, click out and events in
     LV2_Handle h = d->instantiate(d, 48000, bundleDir.c_str(), fullFeatures);
     connectAll(d, h);
     d->activate(h);
@@ -322,14 +323,14 @@ static void onlyVolumePortsHaveRangeSteps(const std::string& ttlPath)
     CHECK(withSteps == "\"volume\"=133 \"volume_1\"=133 \"volume_2\"=133 \"volume_3\"=133 \"volume_4\"=133 ");
 }
 
-// The pieces ports go before Bypass: slot at kLv2FirstParam (4) + kParamSlot (71), piece at + kParamPiece (74); then
+// The pieces ports go before Bypass: slot at kLv2FirstParam (5: three audio outputs) + kParamSlot (71), piece at + kParamPiece (74); then
 // the face's five outputs (progress at + 75, song_step at + 79), Bypass (+ 80), then Snap, the first port added after
 // the release (+ 81); 82 parameters in all.
 static void piecePortsBeforeBypass(const std::string& ttlPath)
 {
-    CHECK(portIndex(ttlPath, "slot") == 4 + 71 && portIndex(ttlPath, "piece") == 4 + 74);
-    CHECK(portIndex(ttlPath, "progress") == 4 + 75 && portIndex(ttlPath, "song_step") == 4 + 79);
-    CHECK(portIndex(ttlPath, "snap") == 4 + 81);
+    CHECK(portIndex(ttlPath, "slot") == 5 + 71 && portIndex(ttlPath, "piece") == 5 + 74);
+    CHECK(portIndex(ttlPath, "progress") == 5 + 75 && portIndex(ttlPath, "song_step") == 5 + 79);
+    CHECK(portIndex(ttlPath, "snap") == 5 + 81);
     std::ifstream ttl(ttlPath);
     std::string tok;
     int controls = 0;
@@ -355,7 +356,7 @@ static void addressedRecGetsLabel(const LV2_Descriptor* d, const std::string& tt
 {
     gHmiCalls.clear();
     const int idx = portIndex(ttlPath, "rec");
-    CHECK(idx == 4);
+    CHECK(idx == 5);
     LV2_Handle h = d->instantiate(d, 48000, bundleDir.c_str(), fullFeatures);
     connectAll(d, h);
     d->activate(h);

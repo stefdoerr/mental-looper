@@ -114,9 +114,9 @@ static void anUndoneBaseGivesWayToLoops() {
 // FULL must outlive the close that a full pool forces: both closes below free blocks right after the cut, and the
 // widget reads memoryFull() once per block. Feeds in blocks, returns how many block ends after the cut saw it false.
 static int blocksNotFullAfterTheCut(Rig& r, int t, const std::vector<float>& in, bool& cut) {
-    std::vector<float> o(r.block); int notFull = 0; cut = false;
+    int notFull = 0; cut = false;
     for (size_t i = 0; i + r.block <= in.size(); i += r.block) {
-        r.lp.process(in.data() + i, o.data(), r.block);
+        r.processBlock(in.data() + i, r.block);
         const TrackState s = r.lp.state(t);
         if (s != TrackState::Recording && s != TrackState::Overdubbing) cut = true;
         if (cut && !r.lp.memoryFull()) ++notFull;

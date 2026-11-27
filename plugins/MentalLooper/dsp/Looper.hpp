@@ -142,9 +142,14 @@ public:
         xf_ = 0;
     }
 
-    void process(const float* in, float* out, uint32_t n) {
+    // The mix is in mono units (a centred track: 1 on both sides); kCentre, the constant-power law's centre, is its
+    // last gain before each side's soft clip. in may alias either output: each sample is read before it is written.
+    void process(const float* in, float* outL, float* outR, uint32_t n) {
         const float dryTo = dryGain_;
-        if (!enabled_) { for (uint32_t i = 0; i < n; ++i) out[i] = dry_.next(dryTo, ramp_) * in[i]; return; }
+        if (!enabled_) {
+            for (uint32_t i = 0; i < n; ++i) { const float o = kCentre * (dry_.next(dryTo, ramp_) * in[i]); outL[i] = o; outR[i] = o; }
+            return;
+        }
         for (uint32_t i = 0; i < n; ++i) {
             const float x = in[i];                       // read first: in and out may alias
             if (pend_.kind) {                            // the waiting action acts on the line (no grid now: at once)
@@ -226,7 +231,8 @@ public:
                 if (tp_ == Transport::Stopping && lg_.ended() && !overlap()) { at_ = i + 1; park(); at_ = 0; }
             }
             histUsed_[h] = used;
-            out[i] = softclip(y);
+            const float o = softclip(kCentre * y);
+            outL[i] = o; outR[i] = o;
         }
         if (gValid_) modPh_ = phaseIn(modPh_ + n, spb_);  // MOD's grid moves on: once per block, never with Sync off
     }
