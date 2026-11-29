@@ -21,7 +21,7 @@ Start with the [README](README.md#install).
 | `make patchstorage-build`     | Cross-build the three Patchstorage bundles into `build/patchstorage/<slug>/` |
 | `make patchstorage-prepare`   | Assemble + inspect the upload payload under `build/ps-upload/dist/` |
 | `make patchstorage PS_USER=<username>` | Build, prepare, and push to patchstorage.com (password prompted) |
-| `make release version=0.0.1`  | Bump `VERSION`, build, package, tag, push, and `gh release create` with the MOD/Patchstorage LV2 + Dwarf bundles + manual attached (desktop VST3/CLAP are added by CI) |
+| `make release version=0.0.1`  | Bump `VERSION`, build, package, tag, push, and `gh release create` with the Patchstorage LV2 bundles + manual attached (CI adds the MOD Duo/Duo X/Dwarf bundles, their install link and the desktop VST3/CLAP) |
 | `make clean`                  | Delete `bin/`, `build/` |
 
 The `dwarf-*` targets need Docker. `make patchstorage*` targets also need
@@ -65,11 +65,18 @@ before publishing. See
 ## MOD Cloud Builder
 
 [`mod-build/mental-looper.mk`](mod-build/mental-looper.mk) is a mod-plugin-builder recipe that
-builds the tagged release from GitHub. Upload it at
-[builder.mod.audio/buildroot](https://builder.mod.audio/buildroot) with **Create shareable,
-persistent build** ticked: the builder compiles it for every MOD unit and gives a share link that
-installs the plugin from the browser onto a unit connected over USB. `make release` bumps the
-tag in the recipe; each upload gives a new link, so update the README after a release.
+builds the tagged release from GitHub (`make release` bumps its tag). On each pushed tag,
+[`.github/workflows/mod-release.yml`](.github/workflows/mod-release.yml) uses it twice:
+
+- **units:** builds the MOD Duo, Duo X and Dwarf bundles with the prebuilt
+  `cbix/mod-plugin-builder:<platform>` images and attaches them to the release.
+- **cloud:** [`mod-build/cloud_build.py`](mod-build/cloud_build.py) sends it to the
+  [MOD Cloud Builder](https://builder.mod.audio) as a persistent build (what its upload page does)
+  and puts the returned install link, which installs the plugin from the browser onto a unit
+  connected over USB, in the release notes. The README points at the latest release's link.
+
+Both wait for the release `make release` creates. To redo an existing release, run the workflow by
+hand (Actions > mod-release > Run workflow) with its tag.
 
 ## Project layout
 
@@ -103,9 +110,10 @@ Desktop **VST3 + CLAP** (Linux, Windows, macOS) are built by **GitHub Actions**
 each `v*` tag and attached to the release — macOS can't be built on a Linux machine,
 and these use the runners' native toolchains, so CI is their natural home.
 
-**MOD Dwarf and Patchstorage bundles stay local.** `make release` builds them **on
-your machine** and uploads them via `gh release create`: their cross-toolchains (the
-Dwarf image, the Patchstorage platform images) take ~30–60 min to assemble and are
-hard to cache reliably on a fresh runner, whereas locally the images are already
-there and a build is ~10 s. So one `make release` creates the release with the local
-bundles, and CI appends the desktop VST3/CLAP to it.
+**MOD unit bundles are built by CI too** (`.github/workflows/mod-release.yml`, see "MOD Cloud
+Builder" above), from prebuilt mod-plugin-builder images, so no toolchain is assembled on the
+runner. `make dwarf` stays the way to try a change on a connected Dwarf.
+
+**Patchstorage bundles stay local.** `make release` builds them **on your machine** and uploads
+them via `gh release create`: their platform images are already there and a build is ~10 s. So
+one `make release` creates the release with those bundles, and CI appends the rest to it.

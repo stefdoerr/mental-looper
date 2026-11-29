@@ -2,10 +2,9 @@
 # DISTRHO's official dpf-makefile-action. Triggered on a pushed tag (v*): the
 # built archives are attached to that tag's GitHub release.
 #
-# MOD Dwarf and Patchstorage builds are NOT here — they need their own Docker
-# toolchains and stay in `make dwarf` / `make patchstorage` locally. `make
-# release` creates the release with those local artifacts; this workflow then
-# appends the desktop builds to the same release.
+# The MOD Duo/Duo X/Dwarf builds are in mod-release.yml. Patchstorage builds
+# stay local (`make patchstorage`): `make release` creates the release with
+# them, and the workflows append their builds to the same release.
 #
 # macOS is shipped UNSIGNED (users right-click -> Open past Gatekeeper).
 name: desktop-release

@@ -397,24 +397,20 @@ patchstorage-check-user:
 .PHONY: patchstorage patchstorage-check-user
 
 # ---------------------------------------------------------------------------
-# release: build the MOD/Patchstorage LV2 bundles + Dwarf locally, package them,
-# tag the current commit as v$(version), push, and create a GitHub release.
-# The desktop VST3/CLAP (linux-x86_64, win64, macos-universal) are built by
-# GitHub Actions (.github/workflows/desktop-release.yml) on the pushed tag and
-# appended to the same release.
+# release: build the Patchstorage LV2 bundles locally, package them, tag the
+# current commit as v$(version), push, and create a GitHub release. On the
+# pushed tag, GitHub Actions appends the rest to the same release: the desktop
+# VST3/CLAP (.github/workflows/desktop-release.yml), and the MOD Duo/Duo X/Dwarf
+# bundles plus the MOD Cloud Builder install link (.github/workflows/mod-release.yml).
 #
 #   make release version=0.0.1
 #
-# Local build (instead of CI) because the cross-toolchain image takes
-# ~30-60 min to assemble from scratch and is hard to cache reliably on a
-# fresh GH Actions runner. Locally the image is already there and
-# `make dwarf-build` is ~10 s.
+# Patchstorage stays local: its platform images are local, and a build is ~10 s.
 
 DIST_DIR := dist
 AMD64_TARBALL := $(PLUGIN)-v$(version)-linux-amd64.tar.gz
 RPI_TARBALL   := $(PLUGIN)-v$(version)-rpi-aarch64.tar.gz
 ARM32_TARBALL := $(PLUGIN)-v$(version)-patchbox-os-arm32.tar.gz
-DWARF_TARBALL := $(PLUGIN)-v$(version)-dwarf-aarch64.tar.gz
 
 # Requires the VERSION file to already say $(version) so the tarball name
 # can't disagree with the version baked into the binaries — `make release`
@@ -437,9 +433,6 @@ release-build:
 	tar -C $(PS_DIR)/linux-amd64       -czf $(DIST_DIR)/$(AMD64_TARBALL) $(PLUGIN).lv2
 	tar -C $(PS_DIR)/rpi-aarch64       -czf $(DIST_DIR)/$(RPI_TARBALL)   $(PLUGIN).lv2
 	tar -C $(PS_DIR)/patchbox-os-arm32 -czf $(DIST_DIR)/$(ARM32_TARBALL) $(PLUGIN).lv2
-	@echo "==> Building Dwarf bundle (aarch64)"
-	$(MAKE) dwarf-build
-	tar -C build/dwarf -czf $(DIST_DIR)/$(DWARF_TARBALL) $(PLUGIN).lv2
 	@echo
 	@echo "Built release artefacts in $(DIST_DIR)/:"
 	@ls -lh $(DIST_DIR)/$(PLUGIN)-v$(version)-*.tar.gz
@@ -476,20 +469,17 @@ release:
 	@echo "==> Tagging v$(version)"
 	git tag -a "v$(version)" -m "Release v$(version)"
 	git push origin "v$(version)"
-	@echo "==> Creating GitHub release v$(version) (MOD/Patchstorage LV2 + Dwarf + manual; desktop VST3/CLAP added by CI)"
+	@echo "==> Creating GitHub release v$(version) (Patchstorage LV2 + manual; CI adds the MOD units, their install link, desktop VST3/CLAP)"
 	gh release create "v$(version)" \
 		"$(DIST_DIR)/$(AMD64_TARBALL)" \
 		"$(DIST_DIR)/$(RPI_TARBALL)" \
 		"$(DIST_DIR)/$(ARM32_TARBALL)" \
-		"$(DIST_DIR)/$(DWARF_TARBALL)" \
 		"$(MANUAL_PDF)" \
 		--title "v$(version)" \
 		--generate-notes
 	@echo
 	@echo "Release published:"
 	@echo "  https://github.com/$$(git config --get remote.origin.url | sed -E 's|.*[:/]([^:/]+/[^/]+?)(\.git)?$$|\1|')/releases/tag/v$(version)"
-	@echo
-	@echo "Next: upload mod-build/$(PLUGIN).mk at https://builder.mod.audio/buildroot"
-	@echo "      (tick 'shareable, persistent build') and put the new share link in README.md."
+	@echo "  CI (.github/workflows/mod-release.yml) adds the Duo/Duo X/Dwarf bundles and the MOD Cloud Builder install link."
 
 .PHONY: release release-build

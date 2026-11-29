@@ -1,0 +1,94 @@
+# MOD units, on each pushed tag (v*), for the release `make release` creates (each job waits for it):
+#   - units: the bundles for the MOD Duo, Duo X and Dwarf, built by mod-plugin-builder from mod-build/mental-looper.mk (the
+#     prebuilt cbix/mod-plugin-builder images, so no 30-60 min toolchain build) and attached to the release.
+#   - cloud: the same recipe built on the MOD Cloud Builder (mod-build/cloud_build.py), whose install page goes into the
+#     release notes. A shared server keeps each build, so it runs for tags only.
+# The recipe clones the tag from GitHub; its _VERSION is set to the tag here, so a run by hand (Actions > mod-release > Run
+# workflow, with a tag) redoes any existing release with this workflow's scripts.
+name: mod-release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The release tag (for example v0.3.0)'
+        required: true
+      cloud:
+        description: 'Also build on the MOD Cloud Builder and put the install link in the release notes'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write   # attach to and edit the release
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  units:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # platform: mod-plugin-builder's, also the image tag. home: the image user's (Duo/Duo X: builder, Dwarf: root).
+          - { unit: duo,   arch: armhf,   platform: modduo,   home: /home/builder }
+          - { unit: duox,  arch: aarch64, platform: modduox,  home: /home/builder }
+          - { unit: dwarf, arch: aarch64, platform: moddwarf, home: /root }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build for the ${{ matrix.unit }}
+        run: |
+          mkdir -p pkg out && chmod 777 out          # the Duo/Duo X images run as a user that must write to /out
+          sed "s/^MENTAL_LOOPER_VERSION = .*/MENTAL_LOOPER_VERSION = $TAG/" mod-build/mental-looper.mk > pkg/mental-looper.mk
+          docker run --rm \
+            -v "$PWD/pkg:${{ matrix.home }}/mod-plugin-builder/plugins/package/mental-looper:ro" \
+            -v "$PWD/out:/out" \
+            "cbix/mod-plugin-builder:${{ matrix.platform }}" bash -euxc '
+              # ./build pings a unit, which is not needed to build
+              SUDO=$(test "$(id -u)" = 0 || echo sudo)
+              printf "#!/bin/bash\nexit 0\n" | $SUDO tee /usr/bin/ping >/dev/null
+              $SUDO chmod +x /usr/bin/ping
+              ./build ${{ matrix.platform }} mental-looper
+              cp -r "$HOME/mod-workdir/${{ matrix.platform }}/target/usr/lib/lv2/mental-looper.lv2" /out/
+            '
+
+      - name: Check and package the bundle
+        run: |
+          b=out/mental-looper.lv2
+          for f in manifest.ttl mental-looper.ttl modgui.ttl mental-looper.so; do test -s "$b/$f"; done
+          file "$b/mental-looper.so" | tee /dev/stderr | grep -q ARM
+          grep -q 'lv2:symbol "pan_1"' "$b/mental-looper.ttl"
+          tar -czf "mental-looper-$TAG-${{ matrix.unit }}-${{ matrix.arch }}.tar.gz" -C out mental-looper.lv2
+
+      - name: Attach to the release
+        run: |
+          for i in $(seq 60); do gh release view "$TAG" >/dev/null 2>&1 && break; sleep 10; done
+          gh release upload "$TAG" "mental-looper-$TAG-${{ matrix.unit }}-${{ matrix.arch }}.tar.gz" --clobber
+
+  cloud:
+    if: github.event_name == 'push' || inputs.cloud
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build on the MOD Cloud Builder
+        run: |
+          pip install "python-socketio[client]"
+          sed -i "s/^MENTAL_LOOPER_VERSION = .*/MENTAL_LOOPER_VERSION = $TAG/" mod-build/mental-looper.mk
+          python3 mod-build/cloud_build.py > link.txt
+          cat link.txt
+
+      - name: Put the install link in the release notes
+        run: |
+          for i in $(seq 60); do gh release view "$TAG" >/dev/null 2>&1 && break; sleep 10; done
+          gh release view "$TAG" --json body -q .body > notes.md
+          sed -i '/^### Install on a MOD unit/,$d' notes.md   # a run by hand replaces the earlier link
+          printf '\n### Install on a MOD unit\n\nConnect your MOD Duo, Duo X or Dwarf to the computer over USB and open **%s** in Chrome or Edge (allow access to devices on your local network). The page installs the build for your unit.\n' "$(cat link.txt)" >> notes.md
+          gh release edit "$TAG" --notes-file notes.md

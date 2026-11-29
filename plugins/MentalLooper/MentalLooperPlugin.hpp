@@ -40,6 +40,11 @@ START_NAMESPACE_DISTRHO
       uint64_t fpcr; __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
       __asm__ __volatile__("msr fpcr, %0" :: "r"(fpcr | (1ULL << 24)));  // FZ bit
   }
+#elif defined(__arm__) && defined(__ARM_FP)   // 32-bit ARM with VFP (the MOD Duo): scalar VFP honours FPSCR.FZ, NEON always flushes
+  static inline void flushDenormals() {
+      uint32_t fpscr; __asm__ __volatile__("vmrs %0, fpscr" : "=r"(fpscr));
+      __asm__ __volatile__("vmsr fpscr, %0" :: "r"(fpscr | (1U << 24)));  // FZ bit
+  }
 #else
   static inline void flushDenormals() {}
 #endif

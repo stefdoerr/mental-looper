@@ -26,7 +26,8 @@ mono in and stereo out, plus a click output.
 ## Install
 
 **MOD Dwarf, Duo and Duo X: install from the browser.** Connect the unit to your computer
-over USB and open **[builder.mod.audio/install/8lrat00e](http://builder.mod.audio/install/8lrat00e)** (v0.2.0). The page installs
+over USB and open the **Install on a MOD unit** link in the notes of the
+**[latest release](https://github.com/stefdoerr/mental-looper/releases/latest)**. The page installs
 the build for your unit. Chrome and Edge ask to access devices on your local network: allow it.
 
 Grab the latest bundle for your device from the
@@ -34,7 +35,9 @@ Grab the latest bundle for your device from the
 Replace `X.Y.Z` below with the version you downloaded. The plugin appears
 under brand **Stefan** as **Mental Looper**.
 
-### MOD Dwarf
+### MOD Dwarf, Duo and Duo X
+
+Take `dwarf-aarch64`, `duox-aarch64` or `duo-armhf` for your unit:
 
 ```bash
 tar xf mental-looper-vX.Y.Z-dwarf-aarch64.tar.gz
