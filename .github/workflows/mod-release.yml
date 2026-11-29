@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'The release tag (for example v0.3.0)'
+        description: 'The release tag (for example v0.3.0), or a commit or branch to only build'
         required: true
       cloud:
         description: 'Also build on the MOD Cloud Builder and put the install link in the release notes'
@@ -36,11 +36,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # platform: mod-plugin-builder's, also the image tag. The -new toolchains are what the MOD Cloud Builder uses
-          # (current MOD OS); the old modduo/modduox ones are GCC 4.9, too old for this C++.
-          - { unit: duo,   arch: armhf,   platform: modduo-new }
-          - { unit: duox,  arch: aarch64, platform: modduox-new }
-          - { unit: dwarf, arch: aarch64, platform: moddwarf-new }
+          # platform: mod-plugin-builder's, also the image tag. cbix publishes these three only (not the -new ones the
+          # MOD Cloud Builder uses); their older system libraries load on current MOD OS too. Duo/Duo X: GCC 4.9.
+          - { unit: duo,   arch: armhf,   platform: modduo }
+          - { unit: duox,  arch: aarch64, platform: modduox }
+          - { unit: dwarf, arch: aarch64, platform: moddwarf }
     steps:
       - uses: actions/checkout@v4
 
@@ -74,9 +74,20 @@ jobs:
           grep -q 'lv2:symbol "volume_1"' "$b/mental-looper.ttl"   # the generator ran: the real port list
           tar -czf "mental-looper-$TAG-${{ matrix.unit }}-${{ matrix.arch }}.tar.gz" -C out mental-looper.lv2
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mental-looper-${{ matrix.unit }}
+          path: mental-looper-*.tar.gz
+
+      # A tag push waits for the release `make release` creates; a run by hand with a commit or branch has none: the
+      # bundles are the run's artifacts only.
       - name: Attach to the release
         run: |
-          for i in $(seq 60); do gh release view "$TAG" >/dev/null 2>&1 && break; sleep 10; done
+          for i in $(seq 60); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            if [ "$GITHUB_EVENT_NAME" != push ]; then echo "no release $TAG: the bundle is this run's artifact"; exit 0; fi
+            sleep 10
+          done
           gh release upload "$TAG" "mental-looper-$TAG-${{ matrix.unit }}-${{ matrix.arch }}.tar.gz" --clobber
 
   cloud:

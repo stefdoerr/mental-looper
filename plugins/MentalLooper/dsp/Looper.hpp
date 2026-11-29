@@ -30,9 +30,12 @@ enum class StopMode : uint8_t { Instant, EndOfLoop, Fade };
 inline float dryGain(float db) { return db > -60.0f ? std::pow(10.0f, std::min(db, 6.0f) / 20.0f) : 0.0f; }
 
 // A gain that moves linearly to a new target over n samples, from wherever it is.
+// Constructors, not member defaults, here and in the other small structs brace-initialised: the MOD Duo and Duo X
+// toolchains are GCC 4.9, which cannot brace-initialise a struct whose members have defaults (C++14).
 struct Ramp {
-    float v = 0.0f, to = 0.0f, step = 0.0f;
-    uint32_t left = 0;
+    float v, to, step;
+    uint32_t left;
+    Ramp(float v0 = 0.0f, float to0 = 0.0f, float step0 = 0.0f, uint32_t left0 = 0) : v(v0), to(to0), step(step0), left(left0) {}
     float next(float target, uint32_t n) {
         if (__builtin_expect(target != to, 0)) { to = target; left = n; step = n ? (to - v) / float(n) : 0.0f; }
         v = left && --left ? v + step : to;
@@ -1664,7 +1667,10 @@ private:
     int part_ = 0, queued_ = -1;     // the current part; a switch queued to its end (-1: none); with it newRec_, below
     Part* cp_ = parts_;              // &parts_[part_]
     int out_ = -1;                   // the part a switch left, while it finishes (see finishOut()), else -1
-    struct Step { int8_t part = kStepLoop; uint8_t reps = 1; };
+    struct Step {                    // a constructor: see Ramp
+        int8_t part; uint8_t reps;
+        Step(int8_t p = kStepLoop, uint8_t r = 1) : part(p), reps(r) {}
+    };
     Step steps_[kSteps] = {{0, 1}};  // the song: A x1, then Loop
     bool song_ = false;              // Song on: the steps drive the part
     int step_ = -1;                  // the step playing, -1: not playing
@@ -1691,9 +1697,10 @@ private:
     bool restartQueued_ = false;     // B during a stop that cannot cancel: restart as soon as the engine parks
     int armed_ = -1;                 // the track auto-record starts at the threshold, else -1
     struct Pending {                 // Sync: the action waiting for the next bar line: a press or an arm firing on
-        enum Kind : uint8_t { None, Press, Arm, Restart, Retrigger, Close } kind = None;   // track t, a restart (t -1),
-        int t = -1;                  // only MOD's retrigger (t -1), or the first recording's close alone (t its track)
-        bool retrig = false;         // MOD's retrigger goes first on that line (see modStarted())
+        enum Kind : uint8_t { None, Press, Arm, Restart, Retrigger, Close } kind;   // track t, a restart (t -1),
+        int t;                       // only MOD's retrigger (t -1), or the first recording's close alone (t its track)
+        bool retrig;                 // MOD's retrigger goes first on that line (see modStarted())
+        Pending(Kind k = None, int t0 = -1, bool r = false) : kind(k), t(t0), retrig(r) {}   // a constructor: see Ramp
     };
     Pending pend_;
     uint32_t recLead_ = 0;           // first recording: its lead-in before buf[0], kept aside at the buffer's end

@@ -15,9 +15,13 @@ namespace ouro {
 
 enum HmiPort : uint8_t { kHmiRec, kHmiStop, kHmiOnOff, kHmiVolume, kHmiRedo, kHmiPortCount };
 
-struct HmiView { TrackState state; NextAction next; bool canRedo; int selected; bool on; Transport transport; bool armed;
-                 bool waiting = false;   // the user's press, arm or restart waits for the bar line
-                 bool newPart = false; };   // B's double-tap waits for the end of the pass to start a new part
+struct HmiView {                 // a constructor, not member defaults: GCC 4.9 (see Ramp in dsp/Looper.hpp)
+    TrackState state; NextAction next; bool canRedo; int selected; bool on; Transport transport; bool armed;
+    bool waiting;                // the user's press, arm or restart waits for the bar line
+    bool newPart;                // B's double-tap waits for the end of the pass to start a new part
+    HmiView(TrackState s, NextAction n, bool redo, int sel, bool on0, Transport tp, bool arm, bool wait = false, bool np = false)
+        : state(s), next(n), canRedo(redo), selected(sel), on(on0), transport(tp), armed(arm), waiting(wait), newPart(np) {}
+};
 
 class HmiBridge {
 public:

@@ -5,7 +5,10 @@
 
 namespace ouro {
 // What a saved piece holds besides the audio. No I/O here.
-struct PieceTrack { uint32_t len = 0; float volDb = 0.0f; bool on = true; float pan = 0.0f; };   // pan: -100..100
+struct PieceTrack {                            // a constructor, not member defaults: GCC 4.9 (see Ramp in Looper.hpp)
+    uint32_t len; float volDb; bool on; float pan;   // pan: -100..100
+    PieceTrack(uint32_t l = 0, float v = 0.0f, bool o = true, float p = 0.0f) : len(l), volDb(v), on(o), pan(p) {}
+};
 struct PieceMeta {
     uint32_t rate = 0, loop = 0, bars = 1;     // sample rate, L, the first loop's bars
     float bpm = 0.0f;                          // 0: unknown
