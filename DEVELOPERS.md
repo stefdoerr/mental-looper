@@ -76,7 +76,12 @@ builds the tagged release from GitHub (`make release` bumps its tag). On each pu
   connected over USB, in the release notes. The README points at the latest release's link.
 
 Both wait for the release `make release` creates. To redo an existing release, run the workflow by
-hand (Actions > mod-release > Run workflow) with its tag.
+hand (Actions > mod-release > Run workflow) with its tag; with a commit or branch instead, it only
+builds, and the bundles are the run's artifacts.
+
+The Duo and Duo X images (cbix publishes `modduo`, `modduox`, `moddwarf`, not the `-new` toolchains
+the Cloud Builder uses) compile with GCC 4.9: no brace-initialising a struct whose members have
+defaults (give it a constructor). `make test` checks the plugin compiles as C++11, which catches it.
 
 ## Project layout
 

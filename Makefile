@@ -230,6 +230,8 @@ TEST_SRCS     := $(wildcard $(PLUGIN_DIR)/*.cpp) dpf/distrho/src/DistrhoPlugin.c
 
 test: dpf-patch
 	@mkdir -p build/tests
+	@echo "==> C++11 syntax check (the MOD Duo/Duo X toolchains are GCC 4.9)"
+	@g++ -std=gnu++11 -fsyntax-only -I$(PLUGIN_DIR) -I$(PLUGIN_DIR)/hmi -Idpf/distrho $(PLUGIN_DIR)/MentalLooperPlugin.cpp
 	@set -e; for t in tests/test_*.cpp; do \
 		bin=build/tests/$$(basename $$t .cpp); \
 		echo "==> $$t"; \
