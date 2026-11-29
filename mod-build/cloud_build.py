@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the release recipe on the MOD Cloud Builder and prints the page that installs it on a MOD unit.
 
-    python3 mod-build/cloud_build.py                      # mod-build/mental-looper.mk, the tag it names
+    python3 mod-build/cloud_build.py                      # the recipe next to it (mod-build/<plugin>.mk), the tag it names
     python3 mod-build/cloud_build.py --recipe other.mk --timeout 30
 
 It does what builder.mod.audio/buildroot does in a browser (github.com/mod-audio/mod-cloud-builder, webserver/server.py): it sends
@@ -20,7 +20,9 @@ SERVER = "http://builder.mod.audio"     # plain http: the https listener redirec
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--recipe", type=Path, default=Path(__file__).with_name("mental-looper.mk"))
+    recipes = sorted(Path(__file__).parent.glob("*.mk"))
+    ap.add_argument("--recipe", type=Path, default=recipes[0] if len(recipes) == 1 else None, required=len(recipes) != 1,
+                    help="the buildroot recipe (default: the only .mk next to this script)")
     ap.add_argument("--server", default=SERVER)
     ap.add_argument("--timeout", type=float, default=60, help="minutes to wait for the build (default: 60)")
     a = ap.parse_args()

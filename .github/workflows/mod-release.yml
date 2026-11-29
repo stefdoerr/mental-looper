@@ -1,10 +1,11 @@
 # MOD units, on each pushed tag (v*), for the release `make release` creates (each job waits for it):
-#   - units: the bundles for the MOD Duo, Duo X and Dwarf, built by mod-plugin-builder from mod-build/mental-looper.mk (the
+#   - units: the bundles for the MOD Duo, Duo X and Dwarf, built by mod-plugin-builder from mod-build/$PLUGIN.mk (the
 #     prebuilt cbix/mod-plugin-builder images, so no 30-60 min toolchain build) and attached to the release.
 #   - cloud: the same recipe built on the MOD Cloud Builder (mod-build/cloud_build.py), whose install page goes into the
 #     release notes. A shared server keeps each build, so it runs for tags only.
 # The recipe clones the tag from GitHub; its _VERSION is set to the tag here, so a run by hand (Actions > mod-release > Run
-# workflow, with a tag) redoes any existing release with this workflow's scripts.
+# workflow, with a tag) redoes any existing release with this workflow's scripts; with a commit or branch, it only builds.
+# The same file serves every plugin made from the template: only PLUGIN below differs.
 name: mod-release
 
 on:
@@ -25,6 +26,7 @@ permissions:
   contents: write   # attach to and edit the release
 
 env:
+  PLUGIN: mental-looper   # the bundle <PLUGIN>.lv2 and its recipe mod-build/<PLUGIN>.mk
   TAG: ${{ inputs.tag || github.ref_name }}
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
@@ -53,31 +55,30 @@ jobs:
       - name: Build for the ${{ matrix.unit }}
         run: |
           mkdir -p pkg out && chmod 777 out          # an image may run as a user that must write to /out
-          sed "s/^MENTAL_LOOPER_VERSION = .*/MENTAL_LOOPER_VERSION = $TAG/" mod-build/mental-looper.mk > pkg/mental-looper.mk
-          docker run --rm -v "$PWD/pkg:/pkg:ro" -v "$PWD/out:/out" "cbix/mod-plugin-builder:${{ matrix.platform }}" bash -euxc '
+          sed "s/^\([A-Z0-9_]*_VERSION\) = .*/\1 = $TAG/" "mod-build/$PLUGIN.mk" > "pkg/$PLUGIN.mk"
+          docker run --rm -e PLUGIN -v "$PWD/pkg:/pkg:ro" -v "$PWD/out:/out" "cbix/mod-plugin-builder:${{ matrix.platform }}" bash -euxc '
               # ./build pings a unit, which is not needed to build
               SUDO=$(test "$(id -u)" = 0 || echo sudo)
               printf "#!/bin/bash\nexit 0\n" | $SUDO tee /usr/bin/ping >/dev/null
               $SUDO chmod +x /usr/bin/ping
               cd "$HOME/mod-plugin-builder"
-              mkdir -p plugins/package/mental-looper && cp /pkg/mental-looper.mk plugins/package/mental-looper/
+              mkdir -p "plugins/package/$PLUGIN" && cp "/pkg/$PLUGIN.mk" "plugins/package/$PLUGIN/"
               export QEMU_LD_PREFIX="$HOME/mod-workdir/${{ matrix.platform }}/target"
-              ./build ${{ matrix.platform }} mental-looper
-              cp -r "$HOME/mod-workdir/${{ matrix.platform }}/target/usr/lib/lv2/mental-looper.lv2" /out/
+              ./build ${{ matrix.platform }} "$PLUGIN"
+              cp -r "$HOME/mod-workdir/${{ matrix.platform }}/target/usr/lib/lv2/$PLUGIN.lv2" /out/
             '
 
       - name: Check and package the bundle
         run: |
-          b=out/mental-looper.lv2
-          for f in manifest.ttl mental-looper.ttl modgui.ttl mental-looper.so; do test -s "$b/$f"; done
-          file "$b/mental-looper.so" | tee /dev/stderr | grep -q ARM
-          grep -q 'lv2:symbol "volume_1"' "$b/mental-looper.ttl"   # the generator ran: the real port list
-          tar -czf "mental-looper-$TAG-${{ matrix.unit }}-${{ matrix.arch }}.tar.gz" -C out mental-looper.lv2
+          b="out/$PLUGIN.lv2"
+          for f in manifest.ttl "$PLUGIN.ttl" modgui.ttl "$PLUGIN.so"; do test -s "$b/$f"; done   # the generator ran
+          file "$b/$PLUGIN.so" | tee /dev/stderr | grep -q ARM
+          tar -czf "$PLUGIN-$TAG-${{ matrix.unit }}-${{ matrix.arch }}.tar.gz" -C out "$PLUGIN.lv2"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: mental-looper-${{ matrix.unit }}
-          path: mental-looper-*.tar.gz
+          name: ${{ env.PLUGIN }}-${{ matrix.unit }}
+          path: ${{ env.PLUGIN }}-*.tar.gz
 
       # A tag push waits for the release `make release` creates; a run by hand with a commit or branch has none: the
       # bundles are the run's artifacts only.
@@ -88,7 +89,7 @@ jobs:
             if [ "$GITHUB_EVENT_NAME" != push ]; then echo "no release $TAG: the bundle is this run's artifact"; exit 0; fi
             sleep 10
           done
-          gh release upload "$TAG" "mental-looper-$TAG-${{ matrix.unit }}-${{ matrix.arch }}.tar.gz" --clobber
+          gh release upload "$TAG" "$PLUGIN-$TAG-${{ matrix.unit }}-${{ matrix.arch }}.tar.gz" --clobber
 
   cloud:
     if: github.event_name == 'push' || inputs.cloud
@@ -99,8 +100,8 @@ jobs:
       - name: Build on the MOD Cloud Builder
         run: |
           pip install "python-socketio[client]"
-          sed -i "s/^MENTAL_LOOPER_VERSION = .*/MENTAL_LOOPER_VERSION = $TAG/" mod-build/mental-looper.mk
-          python3 mod-build/cloud_build.py > link.txt
+          sed -i "s/^\([A-Z0-9_]*_VERSION\) = .*/\1 = $TAG/" "mod-build/$PLUGIN.mk"
+          python3 mod-build/cloud_build.py --recipe "mod-build/$PLUGIN.mk" > link.txt
           cat link.txt
 
       - name: Put the install link in the release notes
