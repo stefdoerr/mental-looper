@@ -43,6 +43,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The bundle's .ttl comes from DPF's generator, which loads the plugin: in a cross build both are ARM. qemu runs them,
+      # with the unit's libraries from the build's target dir (QEMU_LD_PREFIX below), as DPF's own MOD rules do.
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm,arm64
+
       - name: Build for the ${{ matrix.unit }}
         run: |
           mkdir -p pkg out && chmod 777 out          # the Duo/Duo X images run as a user that must write to /out
@@ -50,6 +56,7 @@ jobs:
           docker run --rm \
             -v "$PWD/pkg:${{ matrix.home }}/mod-plugin-builder/plugins/package/mental-looper:ro" \
             -v "$PWD/out:/out" \
+            -e QEMU_LD_PREFIX="${{ matrix.home }}/mod-workdir/${{ matrix.platform }}/target" \
             "cbix/mod-plugin-builder:${{ matrix.platform }}" bash -euxc '
               # ./build pings a unit, which is not needed to build
               SUDO=$(test "$(id -u)" = 0 || echo sudo)
@@ -64,7 +71,7 @@ jobs:
           b=out/mental-looper.lv2
           for f in manifest.ttl mental-looper.ttl modgui.ttl mental-looper.so; do test -s "$b/$f"; done
           file "$b/mental-looper.so" | tee /dev/stderr | grep -q ARM
-          grep -q 'lv2:symbol "pan_1"' "$b/mental-looper.ttl"
+          grep -q 'lv2:symbol "volume_1"' "$b/mental-looper.ttl"   # the generator ran: the real port list
           tar -czf "mental-looper-$TAG-${{ matrix.unit }}-${{ matrix.arch }}.tar.gz" -C out mental-looper.lv2
 
       - name: Attach to the release
