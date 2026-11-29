@@ -36,10 +36,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # platform: mod-plugin-builder's, also the image tag. home: the image user's (Duo/Duo X: builder, Dwarf: root).
-          - { unit: duo,   arch: armhf,   platform: modduo,   home: /home/builder }
-          - { unit: duox,  arch: aarch64, platform: modduox,  home: /home/builder }
-          - { unit: dwarf, arch: aarch64, platform: moddwarf, home: /root }
+          # platform: mod-plugin-builder's, also the image tag. The -new toolchains are what the MOD Cloud Builder uses
+          # (current MOD OS); the old modduo/modduox ones are GCC 4.9, too old for this C++.
+          - { unit: duo,   arch: armhf,   platform: modduo-new }
+          - { unit: duox,  arch: aarch64, platform: modduox-new }
+          - { unit: dwarf, arch: aarch64, platform: moddwarf-new }
     steps:
       - uses: actions/checkout@v4
 
@@ -51,17 +52,16 @@ jobs:
 
       - name: Build for the ${{ matrix.unit }}
         run: |
-          mkdir -p pkg out && chmod 777 out          # the Duo/Duo X images run as a user that must write to /out
+          mkdir -p pkg out && chmod 777 out          # an image may run as a user that must write to /out
           sed "s/^MENTAL_LOOPER_VERSION = .*/MENTAL_LOOPER_VERSION = $TAG/" mod-build/mental-looper.mk > pkg/mental-looper.mk
-          docker run --rm \
-            -v "$PWD/pkg:${{ matrix.home }}/mod-plugin-builder/plugins/package/mental-looper:ro" \
-            -v "$PWD/out:/out" \
-            -e QEMU_LD_PREFIX="${{ matrix.home }}/mod-workdir/${{ matrix.platform }}/target" \
-            "cbix/mod-plugin-builder:${{ matrix.platform }}" bash -euxc '
+          docker run --rm -v "$PWD/pkg:/pkg:ro" -v "$PWD/out:/out" "cbix/mod-plugin-builder:${{ matrix.platform }}" bash -euxc '
               # ./build pings a unit, which is not needed to build
               SUDO=$(test "$(id -u)" = 0 || echo sudo)
               printf "#!/bin/bash\nexit 0\n" | $SUDO tee /usr/bin/ping >/dev/null
               $SUDO chmod +x /usr/bin/ping
+              cd "$HOME/mod-plugin-builder"
+              mkdir -p plugins/package/mental-looper && cp /pkg/mental-looper.mk plugins/package/mental-looper/
+              export QEMU_LD_PREFIX="$HOME/mod-workdir/${{ matrix.platform }}/target"
               ./build ${{ matrix.platform }} mental-looper
               cp -r "$HOME/mod-workdir/${{ matrix.platform }}/target/usr/lib/lv2/mental-looper.lv2" /out/
             '
