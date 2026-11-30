@@ -55,6 +55,7 @@ public:
         return b >= 0 && !p.shared(b) ? p.data(b) + r % kB : take(p, r, soft);
     }
     uint32_t capacity() const { return n_ * kB; }   // raw positions
+    void retag(BlockPool& p, BlockPool::Kind k) { for (uint32_t i = 0; i < hi_; ++i) if (tab_[i] >= 0) p.setKind(tab_[i], k); }
     bool blocks() const { for (uint32_t k = 0; k < hi_; ++k) if (tab_[k] >= 0) return true; return false; }
 
     // Exchanges the whole contents (blocks, origin) with o: no allocation.

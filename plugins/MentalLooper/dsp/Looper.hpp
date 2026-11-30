@@ -107,6 +107,8 @@ public:
         if (!rawBuf_.init(rawCap_)) return fail();
         if (!(hist_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
         if (!(histUsed_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
+        seamCap_ = msToSamples(500.0f, sr_) + fadeIn_ + 1;   // the Tail setting's longest blend, and the end's fade
+        if (!(seam_ = static_cast<float*>(std::calloc(seamCap_, sizeof(float))))) return fail();
         const uint64_t track = uint64_t(cap_) * sizeof(float), least = track + (uint64_t(16) << 20);
         uint64_t bytes = poolBytes ? poolBytes : kTracks * track + (uint64_t(kMaxBudgetMb) << 20);
         while (bytes > SIZE_MAX || !pool_.reserve(size_t(bytes))) {
@@ -241,7 +243,7 @@ public:
                 OURO_UNROLL for (Track& tr : P) if (writing(tr)) used += writeIn(tr, x, used);   // recording: the rest
                 if (++pos_ == L_) pos_ = 0;
                 OURO_UNROLL for (Track& tr : P) if (tr.len && ++tr.pos == tr.len) tr.pos = 0;   // all playheads in step
-                if (queued_ >= 0 || song_) partEnd();    // a queued switch or the song (R2: else only these tests)
+                if (queued_ >= 0 || song_ || trimPend_) partEnd();   // a queued switch, the song, a trim (R2: tests only)
                 // Tails and fades done too. A queued restart then asks the grid at the next sample, its first.
                 if (tp_ == Transport::Stopping && lg_.ended() && !overlap()) { at_ = i + 1; park(); at_ = 0; }
             }
@@ -293,6 +295,7 @@ public:
     }
 
     void undo(int t) {
+        if (valid(t) && t == trimTrack()) lockTrim();   // an undo or redo on the first loop
         if (!valid(t)) return;
         if (armed_ >= 0) { armed_ = -1; return; }       // an undo (the web UNDO) cancels the arm, and only that;
         if (userWaiting()) { cancelWaiting(); return; } // likewise the user's wait, on any track (not MOD's)
@@ -322,6 +325,7 @@ public:
     }
 
     void redo(int t) {
+        if (valid(t) && t == trimTrack()) lockTrim();   // an undo or redo on the first loop
         if (!valid(t)) return;
         Track& tr = cur()[t];
         if (tr.baseUndone) {
@@ -340,6 +344,7 @@ public:
     // B's hold: t's press wait and running overdub are dropped, then its newest layer above the base is undone as
     // undo() does (duplicated from it, which stays untouched). Never aborts a recording, never undoes the base.
     void peel(int t) {
+        if (valid(t) && t == trimTrack()) lockTrim();   // an undo or redo on the first loop
         if (!valid(t)) return;
         if (pend_.kind == Pending::Press && pend_.t == t) cancelWaiting();
         Track& tr = cur()[t];
@@ -387,6 +392,7 @@ public:
     // Drops the track's layers and redo; it goes Empty and ramps out. The buffer and the pending ops stay.
     void clearTrack(int t) {
         if (!valid(t)) return;
+        if (t == trimTrack()) lockTrim();
         Track& tr = cur()[t];
         ++changes_;                                      // clearAll() counts here too
         if (armed_ == t) armed_ = -1;
@@ -400,6 +406,7 @@ public:
     // current one, a switch's outgoing one) ramp out and A is queued: L's reset (see reset()) goes there; with nothing
     // recorded, at once. A waiting new part goes (stopped: its start's recording too).
     void clearAll() {
+        lockTrim();
         if (!enabled_) return;
         for (int t = 0; t < kTracks; ++t) clearTrack(t);
         for (int p = 0; p < kParts; ++p)                 // frozen at gain 0, the others give their blocks back now
@@ -435,6 +442,7 @@ public:
     // stop is cancelled instead, and the switch waits as running). Nothing recorded: switched at once, then t's press as
     // B's tap (the first recording, an arm or a Sync wait).
     void newPart(int t) {
+        lockTrim();
         if (!valid(t)) return;
         const int p = (part_ + 1) % kParts;
         if (!L_ && recTrack_ < 0) { setPart(p); pressRec(t); return; }
@@ -810,7 +818,32 @@ public:
         return TrimInfo{trim_.open, trim_.file, 0, rawW_, trim_.start, trim_.end, trim_.defStart, trim_.defEnd};
     }
     int trimTrack() const { return trim_.open ? trim_.track : -1; }
-    float trimRaw(uint32_t r) const { return r < rawW_ ? rawBuf_.raw(pool_, r) : 0.0f; }   // the raw take at r
+    float trimRaw(uint32_t r) const { return r < rawW_ ? rawSrc().raw(pool_, r) : 0.0f; }   // the raw take at r
+    // Moves Start (edge 0) or End (edge 1) by samples, clamped to what is kept (lo..hi) and to a loop of minLoop_ to
+    // maxRec_. Sync = Bars with a grid: whole bars, at least one: End moves a bar per call (by the sign), Start slides
+    // the window. Running: it waits for the next pass top; stopped: at once. Nothing while the trim is closed.
+    void moveTrim(int edge, int32_t samples) {
+        if (!trim_.open) return;
+        const int64_t hi = rawW_, minL = minLoop_, maxL = maxRec_, d = samples;
+        int64_t s = trim_.start, e = trim_.end;
+        if (gValid_ && spb_ > 0.0) {
+            const int64_t len = e - s;
+            if (edge == 1) {
+                if (!d) return;
+                const int64_t bars = std::max<int64_t>(1, std::llround(double(len) / spb_) + (d > 0 ? 1 : -1));
+                const int64_t nl = std::llround(double(bars) * spb_);
+                if (s + nl > hi || nl > maxL) return;    // a bar past the audio kept: no move
+                e = s + nl;
+            } else {
+                s = std::max<int64_t>(0, std::min(s + d, hi - len));
+                e = s + len;
+            }
+        } else if (edge == 0) s = std::max(std::max<int64_t>(0, e - maxL), std::min(s + d, e - minL));
+        else e = std::max(s + minL, std::min(e + d, std::min(hi, s + maxL)));
+        trim_.start = uint32_t(s); trim_.end = uint32_t(e);
+        if (tp_ == Transport::Stopped) applyTrim(false);
+        else trimPend_ = trim_.start != appStart_ || trim_.end != appEnd_;
+    }
     uint32_t capacityBlocks() const { return pool_.reserved(); }
     uint32_t maxTrackLength() const { return maxRec_; }
     uint32_t audioRefusals() const { return pool_.refusals(); }
@@ -935,6 +968,7 @@ private:
     // switch and the song waits. Out of line: inlined, it costs ~3% in the bench.
     [[gnu::noinline]] void partEnd() {
         if (tp_ != Transport::Running) return;
+        if (trimPend_ && !pos_) { applyTrim(true); if (queued_ < 0 && !song_) return; }   // a trim waits for the top
         uint32_t len;
         if (!pos_) {
             if (longest(len)) return;
@@ -1209,6 +1243,7 @@ private:
         if (rawOn_) {                                   // the raw take is whole: the trim opens; a margin more follows
             trim_.open = true;
             trim_.start = trim_.defStart; trim_.end = trim_.defEnd = trim_.defStart + L;
+            appStart_ = trim_.start; appEnd_ = trim_.end;
             rawPost_ = margin_;
             rawPostFrom_ = at_;                        // this block's samples from at_ on came after the close
         }
@@ -1241,6 +1276,7 @@ private:
     // ponytail: a cancel or abort leaves its shares in the history; an arm firing within the pre-roll after one trims
     // that part of its pre-roll (not reachable by foot); take the shares back out on a cancel if that is hit
     void startDub(Track& tr, uint32_t D, bool cont, bool base = false, bool offset = true, bool trim = false) {
+        lockTrim();                                      // something is recorded against the first loop's length
         const uint32_t back = D + (offset ? msToSamples(advMs_, sr_) : 0);   // the offset writes behind the playhead
         if (base) {                                      // a stale base or its pending ops never come back
             wipe(tr);
@@ -1617,6 +1653,7 @@ private:
     // under them, a linear crossfade (seamless where a copy plays the same audio); this part goes on until its
     // punch-out fades end, then freezes (see finishOut()). The current part is no switch.
     void switchPart(int p) {
+        if (p != part_) lockTrim();                      // the part it goes to is filled from this one
         const int rec = newRec_;
         queued_ = newRec_ = startRec_ = -1;
         if (p == part_) return;                          // finishOut() would play it twice
@@ -1682,11 +1719,70 @@ private:
     // The raw take's next sample, written softly: a refused block stops the raw take for good (the trim yields).
     void rawPut(float x) {
         if (!rawOn_) return;
-        if (float* s = rawW_ < rawCap_ ? rawBuf_.rawAt(pool_, rawW_, true) : nullptr) { *s = x; ++rawW_; }
+        if (float* s = rawW_ < rawCap_ ? rawSrc().rawAt(pool_, rawW_, true) : nullptr) { *s = x; ++rawW_; }
         else rawOn_ = false;
     }
+    // The raw take: the side buffer until the first trim, then the track's own (its blocks are the loop from then on).
+    TrackBuf& rawSrc() { return trim_.swapped ? cur()[trim_.track].buf : rawBuf_; }
+    const TrackBuf& rawSrc() const { return trim_.swapped ? cur()[trim_.track].buf : rawBuf_; }
+    // The window the trim set becomes the loop: the raw take (swapped in the first time) from Start, End - Start long,
+    // with a seam crossfaded from the audio past End. Running (at the top): a fade-in from what would have followed
+    // the old End, so the change itself does not click.
+    void applyTrim(bool running) {
+        Track& tr = cur()[trim_.track];
+        const uint32_t oldEnd = appEnd_, len = trim_.end - trim_.start;
+        if (!trim_.swapped) {
+            tr.buf.swapWith(rawBuf_);
+            rawBuf_.clear(pool_);
+            rawBuf_.setOrigin(0);
+            tr.buf.retag(pool_, BlockPool::Kind::Audio);
+            trim_.swapped = true;
+        } else restoreSeam();
+        tr.buf.setOrigin(trim_.start);
+        writeSeam();
+        tr.len = len; tr.pos = tr.phase = tr.tailAt = tr.tailEnd = 0;
+        L_ = len; pos_ = 0;
+        bars_ = gValid_ && spb_ > 0.0 ? uint32_t(std::max(1L, std::lround(double(len) / spb_))) : 1;
+        appStart_ = trim_.start; appEnd_ = trim_.end; trimPend_ = false;
+        if (running) { xf_ = fadeIn_; tr.xpos = oldEnd - trim_.start; }   // index of the old End's continuation
+    }
+    // The seam, in raw positions of rawSrc(): [Start, Start + T) crossfades from the audio past End into Start's;
+    // with less than T kept past End, the rest is silence and the last fadeIn_ before End fade out. Both regions are
+    // kept aside first, so the next trim starts from the raw take again.
+    void writeSeam() {
+        TrackBuf& b = rawSrc();
+        const uint32_t s = trim_.start, e = trim_.end, len = e - s, post = rawW_ > e ? rawW_ - e : 0;
+        const uint32_t T = std::min(std::min(std::max(msToSamples(tailMs_, sr_), fadeIn_), len / 2), seamCap_ - fadeIn_);
+        const uint32_t f = post < T ? std::min(fadeIn_, len / 2) : 0;
+        seamA_ = s; seamAn_ = T; seamB_ = e - f; seamBn_ = f;
+        for (uint32_t i = 0; i < T; ++i) seam_[i] = b.raw(pool_, s + i);
+        for (uint32_t i = 0; i < f; ++i) seam_[T + i] = b.raw(pool_, e - f + i);
+        for (uint32_t i = 0; i < T; ++i) {
+            const float g = float(i) / float(T), c = i < post ? b.raw(pool_, e + i) : 0.0f;
+            if (float* x = b.rawAt(pool_, s + i)) *x = seam_[i] * g + c * (1.0f - g);
+        }
+        for (uint32_t i = 0; i < f; ++i)
+            if (float* x = b.rawAt(pool_, e - f + i)) *x = seam_[T + i] * float(f - i) / float(f);
+    }
+    void restoreSeam() {
+        TrackBuf& b = rawSrc();
+        for (uint32_t i = 0; i < seamAn_; ++i) if (float* x = b.rawAt(pool_, seamA_ + i)) *x = seam_[i];
+        for (uint32_t i = 0; i < seamBn_; ++i) if (float* x = b.rawAt(pool_, seamB_ + i)) *x = seam_[seamAn_ + i];
+        seamAn_ = seamBn_ = 0;
+    }
+    // The trim closes for good: what lies outside the loop goes (a change still waiting for the top with it).
+    void lockTrim() {
+        if (!trim_.open) return;
+        if (trim_.swapped) {
+            Track& tr = cur()[trim_.track];
+            tr.buf.zeroFrom(pool_, tr.len);                                  // past the loop
+            tr.buf.zero(pool_, 0u - tr.buf.origin(), 0u);                   // before it (raw 0 to the origin)
+            tr.buf.retag(pool_, BlockPool::Kind::Audio);                    // a post-roll block written since
+        }
+        endRaw();
+    }
     bool dropRaw() {                                     // a refused loop write: the raw take goes first, the trim with it
-        if (!rawBuf_.blocks()) return false;
+        if (trim_.swapped || !rawBuf_.blocks()) return false;   // once swapped in, it is the loop
         endRaw();
         return true;
     }
@@ -1702,6 +1798,8 @@ private:
         rawBuf_.setOrigin(0);
         rawW_ = rawPost_ = 0;
         rawOn_ = false;
+        trimPend_ = false;
+        seamAn_ = seamBn_ = 0;
         trim_ = Trim();
     }
 
@@ -1713,6 +1811,7 @@ private:
             for (Track& tr : pt) { delete[] tr.layers; tr.layers = nullptr; }
         std::free(hist_); hist_ = nullptr;
         std::free(histUsed_); histUsed_ = nullptr;
+        std::free(seam_); seam_ = nullptr;
         pool_.reserve(0);                                // frees the pool, reserves nothing
         enabled_ = false;
     }
@@ -1744,10 +1843,14 @@ private:
     uint32_t rawPostFrom_ = 0;          // the post-roll's first sample in the block the close came in (else 0)
     bool rawOn_ = false;                // raw writes go on (a refused block ends them)
     struct Trim {                       // a constructor, not member defaults: GCC 4.9 (see Ramp)
-        bool open, file; int track; uint32_t start, end, defStart, defEnd;
-        Trim() : open(false), file(false), track(-1), start(0), end(0), defStart(0), defEnd(0) {}
+        bool open, file, swapped; int track; uint32_t start, end, defStart, defEnd;
+        Trim() : open(false), file(false), swapped(false), track(-1), start(0), end(0), defStart(0), defEnd(0) {}
     };
     Trim trim_;
+    uint32_t appStart_ = 0, appEnd_ = 0;   // the window playing (trim_ holds the one set; running, it waits for the top)
+    bool trimPend_ = false;
+    float* seam_ = nullptr;             // the seam's regions as they were (seamCap_ samples, init)
+    uint32_t seamCap_ = 0, seamA_ = 0, seamAn_ = 0, seamB_ = 0, seamBn_ = 0;
     double sr_ = 48000.0;
     uint32_t cap_ = 0;               // samples per track buffer: maxRec_ plus 1 s of slack (the lead-in aside)
     uint32_t maxRec_ = 0, minLoop_ = 0, fadeIn_ = 0, fadeOut_ = 0, ramp_ = 0;

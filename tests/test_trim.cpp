@@ -45,7 +45,104 @@ static void postRollStopsAtMemoryFull() {           // Review Focus 2: the raw c
     CHECK(t.open && t.hi > t.defEnd && t.hi - t.defEnd < 48000);           // shorter, no crash
 }
 
+// Task 2: moving the window. trim() reports the window set; loopLength() what plays (a running change waits for the top).
+static void startAndEndMoveTheLoop() {
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f); r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
+    r.lp.moveTrim(1, 4800); CHECK(r.lp.loopLength() == 28800);           // stopped: at once
+    r.lp.moveTrim(0, -2400); CHECK(r.lp.loopLength() == 31200 && r.lp.trim().start == r.lp.trim().defStart - 2400);
+}
+static void runningChangesWaitForThePassTop() {
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    r.silence(6000); r.lp.moveTrim(1, 2400); CHECK(r.lp.loopLength() == 24000);
+    r.silence(24000 - r.lp.position()); CHECK(r.lp.loopLength() == 26400);
+}
+static void trimmedLoopPlaysTheRawWindow() {        // the window is the input itself, past the old seam's fold
+    Rig r; r.lp.setTailMs(0); RampSrc g;
+    r.feed(g.next(48000)); r.lp.pressRec(0); r.feed(g.next(24000)); r.lp.pressRec(0); r.feed(g.next(48000));
+    r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
+    r.lp.moveTrim(0, -1000); r.lp.moveTrim(1, 500);
+    const auto t = r.lp.trim(); r.lp.restart(); r.silence(2000);         // past the restart's fade-in
+    const auto img = r.loopImage();                                       // indexed by loop position
+    CHECK(img.size() == 25500);
+    float worst = 0.0f;                                                   // clear of the seam's crossfade at the top
+    for (uint32_t i = 2400; i < 25500; ++i) worst = std::max(worst, std::fabs(img[i] - r.lp.trimRaw(t.start + i)));
+    CHECK(worst < 1e-6f);
+}
+static void trimmedSeamIsClickFree() {               // a sine cut mid-wave both ends: the crossfades hide it
+    Rig r; r.lp.setTailMs(20); const auto in = sine(220, 0.2f, 48000 * 4);   // one sine: the post-roll continues it
+    r.feed(slice(in, 0, 48000)); r.lp.pressRec(0); r.feed(slice(in, 48000, 72000)); r.lp.pressRec(0);
+    r.feed(slice(in, 72000, 48000 * 4));
+    r.lp.moveTrim(0, 137); r.lp.moveTrim(1, 311); r.silence(60000);  // the switch at the top: from the old End's sound
+    CHECK(r.lp.loopLength() == 24000 - 137 + 311);
+    CHECK(maxStep(wrap(r.loopImage())) < 2.5f * sineStep(220, 0.2f));
+    CHECK(maxStep(slice(r.out, r.out.size() - 60000 - 24000, r.out.size())) < 2.5f * sineStep(220, 0.2f));   // the switch too
+}
+static void trimClampsAtTheRangesAndTheMinimum() {   // Review Focus 5
+    Rig r; recordBase(r, 24000, 0.1f); r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
+    r.lp.moveTrim(0, -1000000); CHECK(r.lp.trim().start == r.lp.trim().lo);
+    r.lp.moveTrim(1, 1000000);  CHECK(r.lp.trim().end == r.lp.trim().hi);
+    r.lp.moveTrim(0, 1000000);  CHECK(r.lp.loopLength() == ouro::msToSamples(ouro::kMinLoopMs, 48000));
+    r.lp.moveTrim(1, -1000000); CHECK(r.lp.loopLength() == ouro::msToSamples(ouro::kMinLoopMs, 48000));
+}
+static void syncKeepsWholeBars() {                   // SyncRig: 120 BPM 4/4, a bar is 96000 (2 s: past the margin)
+    SyncRig r; r.lp.setSync(true); r.lp.setTailMs(0); r.toPhase(0);
+    r.lp.pressRec(0); r.feedSync(sine(240, 0.1f, 192000)); r.lp.pressRec(0); r.silenceSync(192000);
+    CHECK(r.lp.loopLength() == 192000 && r.lp.bars() == 2);
+    r.lp.moveTrim(1, -1); r.silenceSync(192000); CHECK(r.lp.loopLength() == 96000 && r.lp.bars() == 1);   // a bar less
+    r.lp.moveTrim(1, 1); r.silenceSync(96000); CHECK(r.lp.loopLength() == 192000);   // back: its audio is still there
+    const uint32_t s0 = r.lp.trim().start; r.lp.moveTrim(0, 500); r.silenceSync(192000);
+    CHECK(r.lp.loopLength() == 192000 && r.lp.trim().start == s0 + 500);     // the window slid, whole bars kept
+}
+// When the trim closes: on each listed event, and on no other.
+static bool openAfter(void (*act)(Rig&)) {
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    act(r); r.silence(30000);
+    return r.lp.trim().open;
+}
+static void trimClosesOnTheListedEventsOnly() {
+    CHECK(openAfter([](Rig& r) { r.lp.toggleOn(0); }));
+    CHECK(openAfter([](Rig& r) { r.lp.setVolumeDb(0, -6.0f); r.lp.setPan(0, 30.0f); }));
+    CHECK(openAfter([](Rig& r) { r.lp.stop(ouro::StopMode::Instant); r.silence(2000); r.lp.restart(); }));
+    CHECK(openAfter([](Rig& r) { r.lp.setSync(true); r.lp.setSync(false); }));
+    CHECK(!openAfter([](Rig& r) { r.lp.pressRec(0); }));                 // an overdub
+    CHECK(!openAfter([](Rig& r) { r.lp.pressRec(1); }));                 // a recording onto the loop
+    CHECK(!openAfter([](Rig& r) { r.lp.undo(0); }));
+    CHECK(!openAfter([](Rig& r) { r.lp.clearTrack(0); }));
+    CHECK(!openAfter([](Rig& r) { r.lp.clearAll(); }));
+    CHECK(!openAfter([](Rig& r) { r.lp.setPart(1); }));                  // a copy on entry
+    CHECK(!openAfter([](Rig& r) { r.lp.newPart(1); }));
+    {   // Rec > Dub: the overdub starting as the loop closes closes the trim
+        Rig r; r.lp.setTailMs(0); r.lp.setRecToDub(true);
+        r.lp.pressRec(0); r.feed(sine(220, 0.1f, 24000)); r.lp.pressRec(0);
+        CHECK(!r.lp.trim().open && r.lp.state(0) == ouro::TrackState::Overdubbing);
+    }
+    {   // opens however the first recording closes: a stop, MOD's stop
+        Rig a; a.lp.pressRec(0); a.feed(sine(220, 0.1f, 24000)); a.lp.stop(ouro::StopMode::Instant);
+        CHECK(a.lp.loopLength() > 0 && a.lp.trim().open);
+        Rig b; b.lp.pressRec(0); b.feed(sine(220, 0.1f, 24000)); b.lp.modStopped(ouro::StopMode::Instant, 3000.0f);
+        CHECK(b.lp.loopLength() > 0 && b.lp.trim().open);
+    }
+    {   // a piece loaded is never trimmable
+        Rig r; r.lp.importBegin(); std::vector<float> a = sine(220, 0.1f, 24000);
+        r.lp.importTrack(0, 0, 0, a.data(), 24000);
+        ouro::PieceMeta m; m.loop = 24000; m.track[0][0].len = 24000; r.lp.importEnd(m);
+        CHECK(!r.lp.trim().open);
+    }
+}
+static void aSavedPieceHoldsTheTrimmedLoop() {
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    r.lp.moveTrim(1, -2400); r.silence(24000 - r.lp.position() + 2000);
+    const auto img = r.loopImage();
+    ouro::PieceMeta m; CHECK(r.lp.takeSnapshot(m) && m.loop == 21600 && m.track[0][0].len == 21600);
+    std::vector<float> got(21600); r.lp.readSnapshot(0, 0, 0, got.data(), 21600);
+    CHECK(maxAbsDiff(got, img) < 1e-6f && r.lp.trim().open);             // saving keeps the trim open
+    r.lp.dropSnapshot();
+}
+
 int main() {
     marginsKeepASecondEachSide(); untrimmedSoundsExactlyAsBefore(); postRollStopsAtMemoryFull();
+    startAndEndMoveTheLoop(); runningChangesWaitForThePassTop(); trimmedLoopPlaysTheRawWindow(); trimmedSeamIsClickFree();
+    trimClampsAtTheRangesAndTheMinimum(); syncKeepsWholeBars(); trimClosesOnTheListedEventsOnly();
+    aSavedPieceHoldsTheTrimmedLoop();
     REPORT();
 }
