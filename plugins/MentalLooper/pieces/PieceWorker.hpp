@@ -16,15 +16,22 @@
 #include "extra/Thread.hpp"
 #include "dsp/Looper.hpp"
 #include "pieces/PieceFile.hpp"
+#include "pieces/AudioFile.hpp"
+#include "pieces/FileList.hpp"
 
 namespace ouro { namespace pieces {
 
 class PieceWorker : public DISTRHO::Thread {
 public:
-    enum class Result : int { None, Saved, DiskFull, SaveError, Cancelled, Loaded, Empty, TooBig, LoadError };
+    enum class Result : int { None, Saved, DiskFull, SaveError, Cancelled, Loaded, Empty, TooBig, LoadError,
+                              FileLoaded, NotAudio, ListChanged };   // a file load's (startFileLoad)
 
     // Non-RT. root: piecesDir(); "" when pieces are unavailable (a save fails, a load finds nothing, no file call).
-    PieceWorker(Looper& engine, std::string root) : engine_(engine), root_(std::move(root)) { startThread(); }
+    // The files listed for the File knob are under root's folder (Audio Loops), root itself skipped.
+    PieceWorker(Looper& engine, std::string root)
+        : engine_(engine), root_(std::move(root)), files_(root_.substr(0, std::min(root_.size(), root_.rfind('/')))) {
+        startThread();
+    }
     ~PieceWorker() override { halt(); stopThread(-1); }
 
     // Audio thread.
@@ -48,6 +55,26 @@ public:
         progress_.store(0.0f, std::memory_order_relaxed);
         state_.store(Load, std::memory_order_release);
     }
+    // A file into an empty session: the gen-th list's entry index (1-based) is decoded, resampled to the engine's rate
+    // and imported as the first loop (Looper::importFileEnd). ListChanged when the list was rebuilt since gen.
+    void startFileLoad(uint32_t gen, int index) {
+        if (!idle()) return;
+        fileGen_ = gen; fileIndex_ = index;
+        rate_ = uint32_t(std::lround(engine_.sampleRate()));
+        maxLen_ = engine_.maxTrackLength();
+        progress_.store(0.0f, std::memory_order_relaxed);
+        state_.store(LoadFile, std::memory_order_release);
+    }
+    // The File knob's list, published whole (double-buffered): names relative to Audio Loops, at most 63 bytes.
+    // ponytail: a reader racing the second rebuild after its read could see a name change mid-copy; rebuilds come
+    // seconds apart (requestRescan), reads take microseconds.
+    uint32_t listGeneration() const { return gen_.load(std::memory_order_acquire); }
+    int listCount() const { return count_[pub_.load(std::memory_order_acquire)]; }
+    const char* listName(int i) const {
+        const int b = pub_.load(std::memory_order_acquire);
+        return i >= 0 && i < count_[b] ? names_[b][i] : "";
+    }
+    void requestRescan() { rescanFiles_.store(true, std::memory_order_relaxed); }
     bool wantsEngine() const { return state_.load(std::memory_order_acquire) == WantEngine; }
     void lendEngine() {               // from now until poll() returns the load's result: no engine call
         int s = WantEngine;
@@ -74,21 +101,24 @@ public:
     }
 
 private:
-    enum : int { Idle, Save, Load, WantEngine, Lent, Done };
+    enum : int { Idle, Save, Load, WantEngine, Lent, Done, LoadFile };
+    static constexpr int kMaxFiles = 999, kNameLen = 64;
     static constexpr uint32_t kChunk = 4096;
 
     // An exception (a path's allocation) would end the thread in DPF's catch with the job never Done: each step catches.
     void run() override {
         try { if (!root_.empty()) recoverSlots(root_); } catch (...) {}
         rescan();
+        rescanFiles();
         for (int idle = 0; !shouldThreadExit();) {
             const int s = state_.load(std::memory_order_acquire);
-            if (s != Save && s != Load) {
+            if (s != Save && s != Load && s != LoadFile) {
                 if (++idle == 10) { idle = 0; rescan(); }   // about every 1 s: slots copied or deleted by hand (file manager)
+                if (rescanFiles_.exchange(false, std::memory_order_relaxed)) rescanFiles();
                 d_msleep(100);
                 continue;
             }
-            try { result_ = s == Save ? save() : load(); }
+            try { result_ = s == Save ? save() : s == Load ? load() : loadFile(); }
             catch (...) {
                 if (state_.load(std::memory_order_acquire) == Lent) engine_.importBegin();   // every part empty
                 result_ = s == Save ? Result::SaveError : Result::LoadError;
@@ -98,11 +128,25 @@ private:
         }
     }
     void rescan() { try { if (!root_.empty()) full_.store(scanSlots(root_), std::memory_order_relaxed); } catch (...) {} }
+    void rescanFiles() {
+        try {
+            paths_ = root_.empty() ? std::vector<std::string>() : scanAudioFiles(files_, root_, kMaxFiles);
+            const int b = 1 - pub_.load(std::memory_order_relaxed);
+            for (size_t i = 0; i < paths_.size(); ++i) {
+                const std::string n = paths_[i].substr(std::min(paths_[i].size(), files_.size() + 1));
+                std::snprintf(names_[b][i], kNameLen, "%s", n.c_str());
+            }
+            count_[b] = int(paths_.size());
+            pub_.store(b, std::memory_order_release);
+            gen_.fetch_add(1, std::memory_order_acq_rel);
+        } catch (...) {}
+    }
     bool saveStopped() const { return cancel_.load(std::memory_order_relaxed) || halt_.load(std::memory_order_relaxed); }
 
 #ifdef _WIN32
     Result save() { return Result::SaveError; }   // no pieces folder
     Result load() { return Result::Empty; }
+    Result loadFile() { return Result::NotAudio; }
 #else
     static Result saveResult(Err e) { return e == Err::None ? Result::Saved : e == Err::NoSpace ? Result::DiskFull : Result::SaveError; }
 
@@ -185,6 +229,37 @@ private:
         progress_.store(1.0f, std::memory_order_relaxed);
         return Result::Loaded;
     }
+    Result loadFile() {
+        if (fileGen_ != gen_.load(std::memory_order_acquire) || fileIndex_ < 1 || fileIndex_ > int(paths_.size()))
+            return Result::ListChanged;
+        WavDecoder wav;
+        if (!wav.open(paths_[size_t(fileIndex_ - 1)])) return Result::NotAudio;
+        Resampler rs;
+        rs.reset(wav.rate(), rate_);
+        const double total = double(wav.frames()) * rate_ / wav.rate();   // 0: streamed, no progress
+        std::vector<float> out(size_t(kChunk) * (rate_ / std::max(1u, wav.rate()) + 2) + 64);
+        if (!borrowEngine()) return Result::Cancelled;
+        engine_.importBegin();
+        const int part = engine_.part();
+        uint32_t at = 0;
+        for (bool end = false; !end && at < maxLen_;) {
+            const uint32_t n = wav.read(buf_, kChunk);
+            uint32_t k = n ? rs.process(buf_, n, out.data(), uint32_t(out.size())) : rs.flush(out.data(), uint32_t(out.size()));
+            end = n == 0;
+            k = std::min(k, maxLen_ - at);
+            if (halt_.load(std::memory_order_relaxed) || (k && !engine_.importTrack(part, 0, at, out.data(), k))) {
+                const bool halted = halt_.load(std::memory_order_relaxed);
+                engine_.importBegin();
+                return halted ? Result::Cancelled : Result::LoadError;
+            }
+            at += k;
+            if (total > 0.0) progress_.store(float(std::min(1.0, at / total)), std::memory_order_relaxed);
+        }
+        if (at < engine_.minLoopLength()) { engine_.importBegin(); return Result::NotAudio; }   // too short to loop
+        engine_.importFileEnd(at);
+        progress_.store(1.0f, std::memory_order_relaxed);
+        return Result::FileLoaded;
+    }
     bool borrowEngine() {             // false: halted before the audio thread lent it
         state_.store(WantEngine, std::memory_order_release);
         for (;; d_msleep(1)) {
@@ -208,6 +283,16 @@ private:
     uint32_t refusals_ = 0, rate_ = 0, capacity_ = 0, maxLen_ = 0;
     // Written by the worker before it publishes Done.
     Result result_ = Result::None;
+    int fileIndex_ = 0;
+    uint32_t fileGen_ = 0;
+    // The file list: the worker's paths, and what the audio thread reads (names_[pub_], count_[pub_], gen_).
+    const std::string files_;                     // Audio Loops
+    std::vector<std::string> paths_;
+    char names_[2][kMaxFiles][kNameLen] = {};
+    int count_[2] = {0, 0};
+    std::atomic<int> pub_{0};
+    std::atomic<uint32_t> gen_{0};
+    std::atomic<bool> rescanFiles_{false};
     PieceMeta loaded_;
     float buf_[kChunk];
 };

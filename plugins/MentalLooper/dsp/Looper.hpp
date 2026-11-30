@@ -108,6 +108,8 @@ public:
         if (!(hist_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
         if (!(histUsed_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
         seamCap_ = msToSamples(500.0f, sr_) + fadeIn_ + 1;   // the Tail setting's longest blend, and the end's fade
+        nPeaks_ = rawCap_ / kPeakChunk + 1;
+        if (!(peaks_ = static_cast<uint8_t*>(std::calloc(nPeaks_, 1)))) return fail();
         if (!(seam_ = static_cast<float*>(std::calloc(seamCap_, sizeof(float))))) return fail();
         const uint64_t track = uint64_t(cap_) * sizeof(float), least = track + (uint64_t(16) << 20);
         uint64_t bytes = poolBytes ? poolBytes : kTracks * track + (uint64_t(kMaxBudgetMb) << 20);
@@ -790,12 +792,34 @@ public:
     void importBegin() { reset(); }
     bool importTrack(int p, int t, uint32_t from, const float* src, uint32_t n) {   // false: the pool refused
         TrackBuf& b = parts_[p][t].buf;
+        const bool file = p == part_ && t == 0;           // a file's raw take: its peaks (a piece's: harmless)
         for (uint32_t i = 0; i < n; ++i) {
             float* s = b.at(pool_, from + i);
             if (!s) return false;
             *s = src[i];
+            if (file) peak(from + i, src[i]);
         }
+        ++trimRev_;
         return true;
+    }
+    // Worker thread, lent, after importBegin() and importTrack() into the current part's first track: the file (len
+    // samples, at most maxTrackLength()) becomes the first loop with its trim open, stopped at its top (the plugin
+    // starts it). With Sync = Bars and a tempo: the nearest whole number of bars, at least one; past the file, silence.
+    void importFileEnd(uint32_t len) {
+        uint32_t e = std::min(len, maxRec_);
+        if (gValid_ && spb_ > 0.0) {
+            const double bars = std::max(1.0, std::min(std::round(double(e) / spb_), std::floor(double(maxRec_) / spb_)));
+            e = uint32_t(std::lround(bars * spb_));
+        }
+        trim_ = Trim();
+        trim_.open = trim_.file = trim_.swapped = true;
+        trim_.track = 0;
+        trim_.start = trim_.defStart = 0; trim_.end = trim_.defEnd = e;
+        rawW_ = std::max(len, e); rawOn_ = false; rawPost_ = 0;
+        cur()[0].state = TrackState::Playing;
+        applyTrim(false);
+        ++changes_;
+        tp_ = Transport::Stopped;
     }
     // Every track at its beginning (pos, phase 0), one layer, stopped at the top: restart() plays the piece from there.
     // On and volume through their setters (the clamp: the file is the user's to edit), which act on the current part.
@@ -827,6 +851,20 @@ public:
     }
     int trimTrack() const { return trim_.open ? trim_.track : -1; }
     bool previewing() const { return pvLeft_ > 0; }    // a stopped trim's preview plays (the transport stays Stopped)
+    // A file may load: nothing recorded, or only a loaded file still trimmable (it is replaced).
+    bool canImport() const { return allEmpty() || (trim_.open && trim_.file); }
+    // The raw take's level, n columns over lo..hi: the largest |sample| per column, 0..255. Returns trimRevision().
+    uint32_t trimPeaks(uint8_t* cols, uint32_t n) const {
+        const uint64_t hi = rawW_;
+        for (uint32_t c = 0; c < n; ++c) {
+            const uint32_t a = uint32_t(hi * c / n / kPeakChunk), b = std::max(a + 1, uint32_t((hi * (c + 1) / n + kPeakChunk - 1) / kPeakChunk));
+            uint8_t m = 0;
+            for (uint32_t k = a; k < b && k < nPeaks_; ++k) m = std::max(m, peaks_[k]);
+            cols[c] = m;
+        }
+        return trimRev_;
+    }
+    uint32_t trimRevision() const { return trimRev_; }   // changes with the raw take's audio or the window
     float trimRaw(uint32_t r) const { return r < rawW_ ? rawSrc().raw(pool_, r) : 0.0f; }   // the raw take at r
     // Moves Start (edge 0) or End (edge 1) by samples, clamped to what is kept (lo..hi) and to a loop of minLoop_ to
     // maxRec_. Sync = Bars with a grid: whole bars, at least one: End moves a bar per call (by the sign), Start slides
@@ -855,6 +893,7 @@ public:
     }
     uint32_t capacityBlocks() const { return pool_.reserved(); }
     uint32_t maxTrackLength() const { return maxRec_; }
+    uint32_t minLoopLength() const { return minLoop_; }
     uint32_t audioRefusals() const { return pool_.refusals(); }
     // +1 when what a save writes may have changed: a take's close, an accepted undo or redo, a clear, on, volume, a step
     // or Song changed, a copy on entry. Not on playback, the song advancing, or a switch without a copy.
@@ -1729,7 +1768,11 @@ private:
     // The raw take's next sample, written softly: a refused block stops the raw take for good (the trim yields).
     void rawPut(float x) {
         if (!rawOn_) return;
-        if (float* s = rawW_ < rawCap_ ? rawSrc().rawAt(pool_, rawW_, true) : nullptr) { *s = x; ++rawW_; }
+        if (float* s = rawW_ < rawCap_ ? rawSrc().rawAt(pool_, rawW_, true) : nullptr) {
+            *s = x;
+            peak(rawW_, x);
+            if (++rawW_ % kPeakChunk == 0) ++trimRev_;
+        }
         else rawOn_ = false;
     }
     // The raw take: the side buffer until the first trim, then the track's own (its blocks are the loop from then on).
@@ -1754,15 +1797,19 @@ private:
         L_ = len; pos_ = 0;
         bars_ = gValid_ && spb_ > 0.0 ? uint32_t(std::max(1L, std::lround(double(len) / spb_))) : 1;
         appStart_ = trim_.start; appEnd_ = trim_.end; trimPend_ = false;
+        ++trimRev_;
         if (running) { xf_ = fadeIn_; tr.xpos = oldEnd - trim_.start; }   // index of the old End's continuation
     }
-    // The seam, in raw positions of rawSrc(): [Start, Start + T) crossfades from the audio past End into Start's;
-    // with less than T kept past End, the rest is silence and the last fadeIn_ before End fade out. Both regions are
+    // The seam, in raw positions of rawSrc(): [Start, Start + T) crossfades from the audio past End into Start's, T the
+    // Tail setting but no more than the audio kept past End (at least kFadeInMs); with less than T kept, the rest is
+    // silence and the last fadeIn_ before End fade out. Both regions are
     // kept aside first, so the next trim starts from the raw take again.
     void writeSeam() {
         TrackBuf& b = rawSrc();
         const uint32_t s = trim_.start, e = trim_.end, len = e - s, post = rawW_ > e ? rawW_ - e : 0;
-        const uint32_t T = std::min(std::min(std::max(msToSamples(tailMs_, sr_), fadeIn_), len / 2), seamCap_ - fadeIn_);
+        // No longer than the audio kept past End (a file's own end: only the fades, so its first hit keeps its attack)
+        const uint32_t want = std::min(std::max(msToSamples(tailMs_, sr_), fadeIn_), post);
+        const uint32_t T = std::min(std::min(std::max(want, fadeIn_), len / 2), seamCap_ - fadeIn_);
         const uint32_t f = post < T ? std::min(fadeIn_, len / 2) : 0;
         seamA_ = s; seamAn_ = T; seamB_ = e - f; seamBn_ = f;
         for (uint32_t i = 0; i < T; ++i) seam_[i] = b.raw(pool_, s + i);
@@ -1820,6 +1867,12 @@ private:
         rawPost_ = rawOn_ ? rawPost_ - k : 0;
         rawPostFrom_ = 0;
     }
+    void peak(uint32_t r, float x) {
+        const float a = std::fabs(x);
+        const uint8_t v = a >= 1.0f ? 255 : uint8_t(a * 255.0f);
+        uint8_t& p = peaks_[r / kPeakChunk];
+        if (v > p) p = v;
+    }
     void endRaw() {                                      // no raw take, no trim
         rawBuf_.clear(pool_);
         rawBuf_.setOrigin(0);
@@ -1828,6 +1881,8 @@ private:
         trimPend_ = false;
         seamAn_ = seamBn_ = pvLeft_ = 0;
         trim_ = Trim();
+        if (peaks_) std::fill(peaks_, peaks_ + nPeaks_, uint8_t(0));
+        ++trimRev_;
     }
 
     bool fail() { release(); return false; }
@@ -1839,6 +1894,7 @@ private:
         std::free(hist_); hist_ = nullptr;
         std::free(histUsed_); histUsed_ = nullptr;
         std::free(seam_); seam_ = nullptr;
+        std::free(peaks_); peaks_ = nullptr;
         pool_.reserve(0);                                // frees the pool, reserves nothing
         enabled_ = false;
     }
@@ -1877,6 +1933,9 @@ private:
     uint32_t appStart_ = 0, appEnd_ = 0;   // the window playing (trim_ holds the one set; running, it waits for the top)
     bool trimPend_ = false;
     uint32_t pvPos_ = 0, pvLeft_ = 0, pvIn_ = 0;   // the stopped preview: its position, samples left, fade-in done
+    static constexpr uint32_t kPeakChunk = 1024;   // raw samples per peak (the Trim widget's waveform)
+    uint8_t* peaks_ = nullptr;
+    uint32_t nPeaks_ = 0, trimRev_ = 0;
     float* seam_ = nullptr;             // the seam's regions as they were (seamCap_ samples, init)
     uint32_t seamCap_ = 0, seamA_ = 0, seamAn_ = 0, seamB_ = 0, seamBn_ = 0;
     double sr_ = 48000.0;

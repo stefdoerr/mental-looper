@@ -171,11 +171,54 @@ static void aPressEndsThePreviewFirst() {
     r.lp.moveTrim(1, 0); r.lp.clearTrack(0); CHECK(!r.lp.previewing());
 }
 
+// Task 5: a file into an empty session. importTrack fills track 1 of the current part; importFileEnd opens the trim.
+static void importSine(Rig& r, uint32_t n) {
+    r.lp.importBegin(); const auto a = sine(220, 0.1f, n);
+    for (uint32_t i = 0; i < n; i += 4096) r.lp.importTrack(r.lp.part(), 0, i, a.data() + i, std::min(4096u, n - i));
+    r.lp.importFileEnd(n);
+}
+static void importedFileBecomesATrimmableLoop() {
+    Rig r; CHECK(r.lp.canImport());
+    importSine(r, 30000);
+    const auto t = r.lp.trim();
+    CHECK(t.open && t.file && t.lo == 0 && t.hi == 30000 && r.lp.loopLength() == 30000);
+    CHECK(r.lp.transport() == ouro::Transport::Stopped);
+    r.lp.restart(); r.silence(2000);
+    const auto img = r.loopImage(), want = sine(220, 0.1f, 30000);
+    CHECK(maxAbsDiff(slice(img, 300, 29000), slice(want, 300, 29000)) < 1e-6f);   // clear of the seam's fades
+    r.lp.moveTrim(0, 1000); r.silence(30000);
+    CHECK(r.lp.loopLength() == 29000 && r.lp.trim().start == 1000);
+}
+static void canImportOnlyWhenEmptyOrAnUntouchedImport() {
+    Rig a; CHECK(a.lp.canImport()); importSine(a, 30000); CHECK(a.lp.canImport());   // an import can be replaced
+    a.lp.restart(); a.silence(2000); a.lp.pressRec(0); a.silence(6000);             // an overdub on it
+    CHECK(!a.lp.canImport());
+    Rig b; recordBase(b, 24000, 0.1f); CHECK(!b.lp.canImport());                    // a recording, trim open or not
+}
+static void importRoundsToTheNearestBar() {          // Sync, a grid of 96000: nearest whole bar, at least one
+    SyncRig r; r.lp.setSync(true); r.grid();
+    importSine(r, 150000);
+    CHECK(r.lp.loopLength() == 192000 && r.lp.trim().hi == 192000);   // 1.56 bars: 2, the rest silence
+    r.lp.restart(); r.silenceSync(4000);
+    const auto img = r.loopImage();
+    CHECK(peak(slice(img, 150000, 192000)) < 1e-6f);
+    SyncRig q; q.lp.setSync(true); q.grid(); importSine(q, 140000);
+    CHECK(q.lp.loopLength() == 96000);                                   // 1.46 bars: 1
+}
+static void peaksFollowTheRawTake() {
+    Rig r; importSine(r, 30000);
+    uint8_t cols[100]; const uint32_t rev = r.lp.trimPeaks(cols, 100);
+    CHECK(cols[50] >= 24 && cols[50] <= 27);                                         // 0.1 of full scale: 25.5
+    r.lp.moveTrim(1, -1000); CHECK(r.lp.trimRevision() != rev);
+}
+
 int main() {
     marginsKeepASecondEachSide(); untrimmedSoundsExactlyAsBefore(); postRollStopsAtMemoryFull();
     startAndEndMoveTheLoop(); runningChangesWaitForThePassTop(); trimmedLoopPlaysTheRawWindow(); trimmedSeamIsClickFree();
     trimClampsAtTheRangesAndTheMinimum(); syncKeepsWholeBars(); trimClosesOnTheListedEventsOnly();
     aSavedPieceHoldsTheTrimmedLoop();
     stoppedStartMovePlaysFromTheStart(); stoppedEndMovePlaysTheSeam(); aPressEndsThePreviewFirst();
+    importedFileBecomesATrimmableLoop(); canImportOnlyWhenEmptyOrAnUntouchedImport(); importRoundsToTheNearestBar();
+    peaksFollowTheRawTake();
     REPORT();
 }

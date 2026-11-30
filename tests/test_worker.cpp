@@ -1,5 +1,6 @@
 #include "looper_rig.hpp"
 #include "pieces/PieceWorker.hpp"
+#include "wav_writer.hpp"
 #include <chrono>
 #include <cstring>
 #include <thread>
@@ -309,7 +310,54 @@ static void noRootDoesNothing() {
     CHECK(finish(r, w) == Result::Empty && w.fullSlots() == 0 && r.lp.trackLength(2) == 24000);
 }
 
+// Loading a user's WAV (trim design): the worker lists <root>/.. (Audio Loops), loads one into an empty session.
+static std::string filesRoot(const std::string& t) {   // <t>/Audio Loops/Mental Looper: the pieces root
+    mkdir((t + "/Audio Loops").c_str(), 0777); mkdir((t + "/Audio Loops/Mental Looper").c_str(), 0777);
+    return t + "/Audio Loops/Mental Looper";
+}
+static bool listed(PieceWorker& w, int n) {
+    for (const auto end = Clock::now() + std::chrono::seconds(5); Clock::now() < end;
+         std::this_thread::sleep_for(std::chrono::milliseconds(10)))
+        if (w.listCount() == n) return true;
+    return false;
+}
+static void fileLoadsThroughTheWorker() {
+    const std::string t = tmpRoot(), root = filesRoot(t);
+    writeTestWav(t + "/Audio Loops/x.wav", kPcm, 16, 2, 44100, 44100,
+                 [](uint32_t i, int) { return 0.3 * std::sin(2.0 * M_PI * 220.0 * i / 44100.0); });
+    Rig r; PieceWorker w(r.lp, root);
+    CHECK(listed(w, 1) && std::strcmp(w.listName(0), "x.wav") == 0);
+    w.startFileLoad(w.listGeneration(), 1);
+    CHECK(finish(r, w) == Result::FileLoaded);
+    CHECK(r.lp.loopLength() + 64 >= 48000 && r.lp.loopLength() <= 48000 + 64 && r.lp.trim().file);
+}
+static void importFailsCleanlyWhenThePoolRefuses() {   // Review Focus 2
+    const std::string t = tmpRoot(), root = filesRoot(t);
+    writeTestWav(t + "/Audio Loops/long.wav", kPcm, 16, 1, 48000, 3 * 48000, [](uint32_t i, int) { return 0.1 * std::sin(i * 0.03); });
+    Rig r(48000.0, 128, size_t(12) * 4096 * 4); PieceWorker w(r.lp, root);   // about 1 s of blocks
+    CHECK(listed(w, 1)); w.startFileLoad(w.listGeneration(), 1);
+    CHECK(finish(r, w) == Result::LoadError && r.lp.empty() && !r.lp.trim().open);
+}
+static void longFileLoadsItsFirstFiveMinutes() {
+    const std::string t = tmpRoot(), root = filesRoot(t);
+    writeTestWav(t + "/Audio Loops/long.wav", kPcm, 16, 1, 1000, 301000, [](uint32_t i, int) { return 0.1 * std::sin(i * 0.3); });
+    Rig r(1000.0, 128); PieceWorker w(r.lp, root);                             // 5 min = 300000 samples
+    CHECK(listed(w, 1)); w.startFileLoad(w.listGeneration(), 1);
+    CHECK(finish(r, w) == Result::FileLoaded && r.lp.loopLength() == 300000 && r.lp.trim().hi == 300000);
+}
+static void notAWavAndAStaleListFailWithReasons() {
+    const std::string t = tmpRoot(), root = filesRoot(t);
+    put(t + "/Audio Loops/junk.wav", "not audio");
+    Rig r; PieceWorker w(r.lp, root);
+    CHECK(listed(w, 1)); w.startFileLoad(w.listGeneration(), 1);
+    CHECK(finish(r, w) == Result::NotAudio && r.lp.empty());
+    w.startFileLoad(w.listGeneration() + 1, 1);
+    CHECK(finish(r, w) == Result::ListChanged);
+}
+
 int main() {
+    fileLoadsThroughTheWorker(); importFailsCleanlyWhenThePoolRefuses(); longFileLoadsItsFirstFiveMinutes();
+    notAWavAndAStaleListFailWithReasons();
     saveWritesTheSlot(); saveWhilePlayingChangesNothingHeard(); cancelLeavesTheSlot(); refusalCancelsTheSave();
     saveToAReadOnlyRootFails(); loadRestoresThePiece(); loadChecksBeforeTouching(); tooBigLeavesTheEngine();
     haltStopsASave(); haltEndsALoadWaitingForTheEngine(); noRootDoesNothing(); idleRescanSeesTheFileManager();
