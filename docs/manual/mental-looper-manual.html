@@ -304,12 +304,25 @@ p:has(+ table) { break-after: avoid; }   /* a lead-in stays on the page of its t
 
 <h2>Quick start</h2>
 <ol class="steps" style="margin:0 0 4px 0">
-    <li>Put Mental Looper on the pedalboard and wire a <b>parallel dry path</b> around it, or turn up <b>Dry</b> (see Sound, dry signal and bypass).</li>
+    <li>Put Mental Looper on the pedalboard and wire a <b>parallel dry path</b> around it, or turn up <b>Dry</b> (see Sound, dry signal and bypass). Assign footswitches B and C and page 1&rsquo;s first set of knobs (see Setting up the Dwarf).</li>
     <li>Press <b>REC</b> and play your loop. Press <b>REC</b> again to close it: it now plays back and sets the loop length.</li>
     <li>Press <b>REC</b> to overdub, and again to go back to play. Hold <b>REC</b> to undo the newest layer. Tap <b>C</b> to turn the selected track off, and again to turn it on.</li>
     <li>Turn the <b>Track</b> knob to another track and press <b>REC</b>: it records on top of silence, in time with the first.</li>
     <li>Then, as you need them: set <b>Sync</b> to <b>Bars</b> to play in time with MOD (Tempo sync), record more parts and arrange them into a song (Song parts), and save the piece to a slot (Saved pieces).</li>
 </ol>
+
+<h2>Setting up the Dwarf</h2>
+<p>Mental Looper puts nothing on the Dwarf&rsquo;s knobs and footswitches by itself. In MOD-UI, open its settings and assign each control to a knob or footswitch, with the page and subpage it goes on; the pedalboard keeps the assignments. The Dwarf has pages, each with its own footswitches and three sets of knobs, called subpages. Tap footswitch A for the next page and hold it for the previous one; the three buttons above the knobs pick the subpage. Page 1, subpage 1 and footswitches B and C are all you need to loop; add the rest as you need them.</p>
+<table>
+<tr><th style="width:13%">Page / subpage</th><th style="width:15%">Knob 1</th><th style="width:15%">Knob 2</th><th style="width:15%">Knob 3</th><th>Widget above the knobs</th><th style="width:14%">See</th></tr>
+<tr><td class="ctl">1 / 1</td><td>Track</td><td>Redo (press)</td><td>Volume</td><td><b>Loop</b>, in the column above knob 1</td><td>Knobs and buttons</td></tr>
+<tr><td class="ctl">1 / 2</td><td>Part</td><td>Song</td><td>Pan</td><td>none: the knobs show their values</td><td>Song parts</td></tr>
+<tr><td class="ctl">1 / 3</td><td>Step</td><td>Step Part</td><td>Step Repeats</td><td><b>Song</b> (<code>song_steps</code>)</td><td>Song parts</td></tr>
+<tr><td class="ctl">2 / 1</td><td>Slot</td><td>Save (press)</td><td>Load (press)</td><td><b>Pieces</b> (<code>piece_slots</code>)</td><td>Saved pieces</td></tr>
+<tr><td class="ctl">2 / 2</td><td>File</td><td>Trim Start</td><td>Trim End</td><td><b>Trim</b> (<code>trim</code>)</td><td>Trimming</td></tr>
+</table>
+<p><b>Footswitches</b> belong to a page, not to a subpage. On page 1, put <b>Rec/Undo</b> on B and <b>Stop/Clear</b> on C; they then work on all three sets of knobs. On page 2, B and C are free: you can put Save and Load there as well.</p>
+<p><b>Widgets</b> (Starless 19 and later) draw on the Dwarf screen. In Starless&rsquo; <b>Display</b> dialog, place each one on the page and subpage in the table, over the knobs it belongs to; the knobs under a widget keep working. The Loop widget replaces knob 1&rsquo;s own text and keeps the footswitch labels visible. Without widgets everything still works, just without the screen.</p>
 
 <h2>Knobs and buttons</h2>
 <table>
@@ -416,7 +429,7 @@ If you run the pedal in series instead, turn <b>Dry</b> up: it adds your input t
 <p><b>Pan</b> places the selected track from &minus;100 (left) through 0 (centre, the default) to +100 (right), to spread your loops across a stereo PA or headphones. A track sounds equally loud wherever you put it: centred it plays 3&nbsp;dB lower on each side, fully to one side it plays at its full level there and not at all on the other.</p>
 
 <h2>On the Dwarf screen (Starless 19 and later)</h2>
-<p>Mental Looper offers a <b>Loop</b> display widget. In Starless&rsquo; <b>Display</b> dialog, put it in the column above knob 1; it replaces knob 1&rsquo;s own text and keeps the footswitch labels visible.
+<p>The <b>Loop</b> widget sits in the column above knob 1 on page 1, subpage 1 (see Setting up the Dwarf).
 It shows the selected track and its state (ARM when that track is armed), a mark per track (a blinking dot for an armed track), and a bar that fills once per pass (elapsed time during the first recording). Under each mark a small number counts the layers you hear on that track: the recording plus each overdub still in, so an undo takes one off (it needs an area at least 33 pixels tall). For a long track the bar covers the whole track, with a small tick at each loop (left out when there are too many), and while a track records past the loop, small dots count how many times the loop has come round while it records. It needs an area at least 27 pixels tall for the full layout; a shorter area shows the bar only. While stopped it shows STOP (blinking while a stop is still finishing), and B&rsquo;s label reads PLAY. C&rsquo;s label reads <code>ON n</code> or <code>OFF n</code> for the selected track while running, <code>PLAY n</code> while stopped, and <code>-</code> for an empty selected track. C&rsquo;s light is green while the loops play with the selected track on (blinking while a stop is finishing), red while stopped, and off when the selected track is off or empty.
 Without the widget everything still works, just without the screen. On stock MOD OS the volume knob can be one step off right after you change track.</p>
 
@@ -441,13 +454,7 @@ Without the widget everything still works, just without the screen. On stock MOD
 <li>Edit a step while the song plays: it takes effect when the song reaches it, except that the playing step&rsquo;s Repeats apply at once. A playing step edited to Loop or Stop finishes its repeats first.</li>
 </ul>
 <h3>Controls and screen</h3>
-<table>
-<tr><th style="width:23%">Knob subpage</th><th>Controls</th></tr>
-<tr><td class="ctl">1</td><td>Track, Redo, Volume (current part).</td></tr>
-<tr><td class="ctl">2</td><td>Part (A&ndash;D), Song (off/on) and Pan (selected track).</td></tr>
-<tr><td class="ctl">3</td><td>Step (1&ndash;16), Step Part (A&ndash;D, Loop, Stop), Step Repeats (1&ndash;16).</td></tr>
-</table>
-<p>The <b>Loop</b> widget labels the track with its part (<code>A1</code>). While the song plays it shows the position (<code>3/6</code>) instead of PLAY or <code>--</code>; REC, DUB, WAIT, ARM and STOP still show. In Starless&rsquo; Display dialog, also add the <b>Song</b> widget (symbol <code>song_steps</code>) and place it on knob subpage 3. It lists the steps with part and repeats, a triangle under the playing step and a bracket under the step you are editing. The arrangement is saved with the pedalboard; the loops are saved as a piece (next section).</p>
+<p>Part, Song and Pan are on page 1, subpage 2; Step, Step Part and Step Repeats on subpage 3 (see Setting up the Dwarf). The <b>Loop</b> widget labels the track with its part (<code>A1</code>). While the song plays it shows the position (<code>3/6</code>) instead of PLAY or <code>--</code>; REC, DUB, WAIT, ARM and STOP still show. The <b>Song</b> widget, on subpage 3, lists the steps with part and repeats, a triangle under the playing step and a bracket under the step you are editing. The arrangement is saved with the pedalboard; the loops are saved as a piece (next section).</p>
 <h3>Memory</h3>
 <p>All parts share one pool of memory, and loops win over undo history. When memory is full, a recording closes as at the 5-minute limit, an overdub punches out (it stays in the loop but cannot be undone), and the screen shows <b>FULL</b> (it wins over every other label). FULL stays until about a second of memory is free again; clearing a track gives its memory back.</p>
 
@@ -456,14 +463,14 @@ Without the widget everything still works, just without the screen. On stock MOD
 <h3>Where pieces live</h3>
 <p>A slot is a folder, <code>/data/user-files/Audio Loops/Mental Looper/01</code> to <code>16</code>. It holds one 32-bit float mono WAV per recorded track (<code>A1.wav</code> to <code>D4.wav</code>) and a small text file, <code>piece.txt</code>. Copy a slot folder to a computer to back it up, or into another slot or Dwarf with MOD&rsquo;s file manager. A slot you copy in or delete shows on the screen within about a second. On a desktop host the folder is <code>$MOD_USER_FILES_DIR/Audio Loops/Mental Looper</code>, else <code>$HOME/.mental-looper/Audio Loops/Mental Looper</code>. The Windows desktop build has no saved pieces.</p>
 <h3>Page 2 controls</h3>
-<p>Press footswitch A to go to page 2 of the Dwarf.</p>
+<p>Press footswitch A to go to page 2 of the Dwarf. These are on its first set of knobs (subpage 1).</p>
 <table>
-<tr><th style="width:23%">Page 2</th><th>Controls</th></tr>
+<tr><th style="width:23%">Page 2, subpage 1</th><th>Controls</th></tr>
 <tr><td class="ctl">Knob 1: Slot</td><td>Picks slot 1 to 16.</td></tr>
 <tr><td class="ctl">Knob 2: Save</td><td>Press to save the piece to the selected slot.</td></tr>
 <tr><td class="ctl">Knob 3: Load</td><td>Press to load the selected slot.</td></tr>
 </table>
-<p>Footswitches B and C do nothing on that page, so you can assign Save and Load to them instead. In Starless&rsquo; Display dialog, add the <b>Pieces</b> widget (symbol <code>piece_slots</code>) above the knobs of page 2. It shows the 16 slots, which ones hold a piece, the selected slot and the loaded one, and a status line. After a load, <code>LOADED M</code> stays at the right of the status line while there is room. The <b>Loop</b> widget shows <code>LOAD</code> while a load runs.</p>
+<p>Footswitches B and C do nothing on that page, so you can assign Save and Load to them instead. The <b>Pieces</b> widget, above these knobs, shows the 16 slots, which ones hold a piece, the selected slot and the loaded one, and a status line. After a load, <code>LOADED M</code> stays at the right of the status line while there is room. The <b>Loop</b> widget shows <code>LOAD</code> while a load runs.</p>
 <h3>Save</h3>
 <p>Save works at any time, also while the loops play; the sound is not touched. If a recording or overdub is running, the save waits until it closes. Saving a piece with nothing recorded does nothing. A save that fails leaves the slot&rsquo;s old piece as it was. Wait for <code>SAVED 3</code> before you change pedalboards: a pedalboard change during a save cancels it, and the slot keeps its old piece.</p>
 <p>Save on a slot that already holds a piece asks first: the screen shows <code>SAVE 3?</code>, and a second Save within about 2 seconds confirms. Anything else cancels. Save on an empty slot writes at once. A second Save while one writes is ignored.</p>
@@ -502,7 +509,7 @@ Without the widget everything still works, just without the screen. On stock MOD
 <tr><td class="ctl">Knob 2: Trim Start</td><td>Moves where the loop starts. Turn slowly for 1&nbsp;ms per click, faster for bigger jumps. The value shows how far from your first press (<code>-0.012 s</code>), or for a file, the time from its start.</td></tr>
 <tr><td class="ctl">Knob 3: Trim End</td><td>Moves where the loop ends, the same way.</td></tr>
 </table>
-<p>In Starless&rsquo; Display dialog, add the <b>Trim</b> widget (symbol <code>trim</code>) above these knobs. It shows the whole take or file, the loop brighter than the rest, a mark at each end, a moving line where it is playing (while the loop plays or a preview runs), and below it the file name (or <code>TAKE</code>) and the loop&rsquo;s length. While you turn File, the line names the file under the knob; while it loads, its name and how far the load has got.</p>
+<p>The <b>Trim</b> widget, above these knobs, shows the whole take or file, the loop brighter than the rest, a mark at each end, a moving line where it is playing (while the loop plays or a preview runs), and below it the file name (or <code>TAKE</code>) and the loop&rsquo;s length. While you turn File, the line names the file under the knob; while it loads, its name and how far the load has got.</p>
 <h3>How it works</h3>
 <ul>
 <li><b>Only the first loop, while it is the only recording.</b> Trimming works from the moment the first loop closes (or a file loads) until you record anything else: an overdub, another track, a new part, a copy into another part, an undo, a clear. Then the loop&rsquo;s length is set for good. With After Rec on <i>Rec &gt; Dub</i>, the overdub that starts as the loop closes ends trimming at once, so only files can be trimmed.</li>

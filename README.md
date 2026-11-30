@@ -31,6 +31,10 @@ over USB and open the **Install on a MOD unit** link in the notes of the
 **[latest release](https://github.com/stefdoerr/mental-looper/releases/latest)**. The page installs
 the build for your unit. Chrome and Edge ask to access devices on your local network: allow it.
 
+**On the Dwarf**, assign the controls to its knobs and footswitches next: the
+**[manual](docs/manual/mental-looper-manual.pdf)**'s *Setting up the Dwarf* has the layout of pages,
+knobs and screen widgets.
+
 Grab the latest bundle for your device from the
 **[Releases page](https://github.com/stefdoerr/mental-looper/releases/latest)**.
 Replace `X.Y.Z` below with the version you downloaded. The plugin appears
