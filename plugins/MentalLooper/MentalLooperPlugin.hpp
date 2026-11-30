@@ -155,7 +155,8 @@ public:
             return fTrimText;
         }
         const int f = std::min(999, std::max(0, int(std::lround(fVal[kParamFile]))));
-        return f ? fWorker.listName(f - 1) : "-";
+        const char* n = f ? fWorker.listName(f - 1) : "";
+        return *n ? n : "-";
     }
     int loadedPiece() const { return std::min(16, std::max(0, int(std::lround(fVal[kParamPiece])))); }   // 0: none
 
@@ -486,7 +487,7 @@ protected:
             {
                 fFileLoading = false;
                 if (r == Result::FileLoaded) { fEngine.restart(); request(kParamPiece, 0.0f); }
-                else if (r == Result::ListChanged) fFileDone = -1;   // the list was rebuilt: again after the rest
+                else if (r == Result::ListChanged && fWorker.listGeneration() != fLoadGen) fFileDone = -1;   // rebuilt: again
                 else if (r != Result::Cancelled) setTrimMsg(r == Result::NotAudio ? "NOT A WAV" : "LOAD ERROR", kUntilReplaced);
                 if (fEngine.empty()) request(kParamPiece, 0.0f);
             }
@@ -863,13 +864,14 @@ protected:
                 && fSave == kNoSave)
             {
                 fFileDone = file;
-                if (file == 0) {}
+                if (file == 0 || file > fWorker.listCount()) {}   // nothing there (the line shows -)
                 else if (!fEngine.canImport()) setTrimMsg("CLEAR FIRST", uint64_t(2.0 * getSampleRate()));
                 else
                 {
+                    fLoadGen = fWorker.listGeneration();            // first: the name and the load from one list
                     std::snprintf(fFileName, sizeof fFileName, "%s", fWorker.listName(file - 1));
                     fEngine.stop(ouro::StopMode::Instant);
-                    fWorker.startFileLoad(fWorker.listGeneration(), file);
+                    fWorker.startFileLoad(fLoadGen, file);
                     fLoading = fFileLoading = true;
                 }
             }
@@ -1201,6 +1203,7 @@ private:
     static constexpr double kFileRestMs = 500.0;   // File acts once it has rested this long
     float fTrimRecent[2] = {0.0f, 0.0f};    // Start's and End's recent clicks (decaying over about kTrimWindowMs)
     int fFileDone = 0;                      // the File value last acted on (-1: none)
+    uint32_t fLoadGen = 0;                  // the list generation a file load started from
     uint64_t fFileRest = 0, fListAge = 0;   // samples since File moved; since the list was last asked for
     bool fFileLoading = false;              // the load running is a file's
     char fFileName[64] = {};                // the file loading or loaded

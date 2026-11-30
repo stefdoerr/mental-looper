@@ -212,6 +212,18 @@ static void peaksFollowTheRawTake() {
     r.lp.moveTrim(1, -1000); CHECK(r.lp.trimRevision() != rev);
 }
 
+// Final review 1: a cleared buffer keeps no origin; re-recording a track whose trim moved Start far in stays in bounds.
+static void reRecordingATrimmedTrackStaysInItsBuffer() {
+    Rig r; r.lp.setTailMs(0); recordBase(r, 480000, 0.1f);              // a 10 s first loop
+    r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
+    for (int k = 0; k < 5; ++k) r.lp.moveTrim(0, 48000);                 // Start 5 s in
+    r.lp.restart(); r.silence(2000);
+    r.lp.pressRec(1); r.feed(sine(330, 0.1f, 48000)); r.lp.pressRec(1); r.silence(4800);   // locks the trim
+    r.lp.undo(0); r.silence(4800);                                       // track 1's base kept for redo
+    r.lp.setTriggerLatencyMs(3.0f); r.lp.pressRec(0); r.feed(sine(220, 0.1f, 96000)); r.lp.pressRec(0);
+    CHECK(r.lp.state(0) == ouro::TrackState::Playing);                   // ASan: no write past the table
+}
+
 int main() {
     marginsKeepASecondEachSide(); untrimmedSoundsExactlyAsBefore(); postRollStopsAtMemoryFull();
     startAndEndMoveTheLoop(); runningChangesWaitForThePassTop(); trimmedLoopPlaysTheRawWindow(); trimmedSeamIsClickFree();
@@ -219,6 +231,6 @@ int main() {
     aSavedPieceHoldsTheTrimmedLoop();
     stoppedStartMovePlaysFromTheStart(); stoppedEndMovePlaysTheSeam(); aPressEndsThePreviewFirst();
     importedFileBecomesATrimmableLoop(); canImportOnlyWhenEmptyOrAnUntouchedImport(); importRoundsToTheNearestBar();
-    peaksFollowTheRawTake();
+    peaksFollowTheRawTake(); reRecordingATrimmedTrackStaysInItsBuffer();
     REPORT();
 }

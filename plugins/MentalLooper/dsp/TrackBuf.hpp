@@ -88,6 +88,7 @@ public:
         lo_ = kInv;
         for (uint32_t k = 0; k < hi_; ++k) if (tab_[k] >= 0) { p.free(tab_[k]); tab_[k] = -1; }
         hi_ = 0;
+        org_ = 0;                                       // an empty buffer has no origin (a re-recording starts at raw 0)
     }
 
     // This buffer becomes a copy of src (same cap, same origin) by reference: no allocation.

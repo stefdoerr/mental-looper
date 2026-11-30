@@ -103,8 +103,17 @@ static void listSkipsTheSlotsAndSorts() {
     CHECK(scanAudioFiles(root + "/nowhere", "").empty());
 }
 
+// Final review 3: absurd headers are refused before anything is sized from them.
+static void absurdHeadersAreRefused() {
+    const std::string dir = tmpDir(), p = dir + "/odd.wav";
+    writeTestWav(p, kPcm, 16, 1, 1, 100, [](uint32_t, int) { return 0.0; });            // 1 Hz
+    WavDecoder a; CHECK(!a.open(p));
+    writeTestWav(p, kFloat, 64, 64, 48000, 10, [](uint32_t, int) { return 0.0; });      // 64 channels
+    WavDecoder b; CHECK(!b.open(p));
+}
+
 int main() {
     readsEveryFormatToTheSameSamples(); streamedDataSizeReadsToEof(); junkAndTruncatedFilesFailCleanly();
-    resamples44100To48000Cleanly(); listSkipsTheSlotsAndSorts();
+    resamples44100To48000Cleanly(); listSkipsTheSlotsAndSorts(); absurdHeadersAreRefused();
     REPORT();
 }

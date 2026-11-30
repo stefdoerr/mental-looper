@@ -49,7 +49,7 @@ public:
                 if (tag_ == 0xFFFE && size >= 40) tag_ = get16(f + 24);   // the subformat GUID's first two bytes
                 fmt = true;
             } else if (!memcmp(c, "data", 4)) {
-                if (!fmt || ch_ == 0 || rate_ == 0) return fail();
+                if (!fmt || ch_ == 0 || ch_ > 32 || rate_ < 1000 || rate_ > 768000) return fail();   // nothing absurd sizes a buffer
                 if (!(tag_ == 1 && (bits_ == 8 || bits_ == 16 || bits_ == 24 || bits_ == 32)) &&
                     !(tag_ == 3 && (bits_ == 32 || bits_ == 64))) return fail();
                 block_ = ch_ * (bits_ / 8);

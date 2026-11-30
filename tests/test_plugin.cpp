@@ -1306,6 +1306,15 @@ static void savedTrimValuesDoNothingAtLoad() {
     CHECK(eng().empty() && !plug().pieceLoading() && !eng().trim().open);
 }
 
+// Final review 2: File past the list's end (or with no files) loads nothing, once, and B still records.
+static void filePastTheListDoesNothing() {
+    freshPieces(); putWavs(); fresh(); runN(1);
+    set(kParamFile, 7); runN(400);
+    CHECK(!plug().pieceLoading() && eng().empty() && std::string(plug().trimLine()) == "-");
+    set(kParamRec, 1); runN(1); set(kParamRec, 0); runN(1);
+    CHECK(eng().state(0) == ouro::TrackState::Recording);
+}
+
 int main()
 {
     char dir[] = "build/tests/pluginXXXXXX";                         // pieces go to a fresh folder, never $HOME
@@ -1352,7 +1361,7 @@ int main()
     trackSelectRetargets();
     volumeProxyFollowsSelectedTrack(); panProxyFollowsSelectedTrack(); panHardLeftSilencesTheRight();
     trimKnobsDecodeDirectionAndSpeed(); fileLoadsAfterRestOnlyWhenEmpty(); fileFlurryLoadsOnlyTheLastAfterRest();
-    activateEndsTrimAndFileLoad(); savedTrimValuesDoNothingAtLoad();
+    activateEndsTrimAndFileLoad(); savedTrimValuesDoNothingAtLoad(); filePastTheListDoesNothing();
     onoffFlipsSelectedAndReportsPort();
     settingsReachTheEngine();
     bypassSemantics();
