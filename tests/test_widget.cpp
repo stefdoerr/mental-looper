@@ -644,6 +644,17 @@ static void loopWidgetShowsLoad()
     v.loading = false; CHECK(showsText(v, "FULL"));
 }
 
+// File names: every letter (lowercase drawn as uppercase), digit and common punctuation has a glyph.
+static void fileNamesDraw()
+{
+    for (const char* c = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.()_+,'&!#-"; *c; ++c)
+    {
+        const uint8_t* g = ouro::glyph(*c);
+        CHECK(std::memcmp(g, ouro::glyph(' '), 7) != 0);
+        if (*c >= 'A' && *c <= 'Z') CHECK(ouro::glyph(char(*c + 32)) == g);
+    }
+}
+
 static void trimWidgetDraws()                                        // the waveform, the marks, the line
 {
     uint8_t cols[128] = {}; ouro::TrimView v = {}; v.open = true; v.cols = cols; v.startCol = 10; v.endCol = 100; v.playCol = -1;
@@ -661,7 +672,7 @@ static void trimWidgetDraws()                                        // the wave
 
 int main()
 {
-    trimWidgetDraws();
+    trimWidgetDraws(); fileNamesDraw();
     sizeIsMono1(); barFillsProportionally(); emptyBarWhenNoLoop(); elapsedShownWhileRecording();
     marksReflectTracks(); selectedFrame(); ringsAroundSymbols(); stateText(); stateTextNotClipped(); tallThreshold(); layoutRows(); shortAreaBarOnly(); topAndBottomRowsBlank();
     stoppedShowsStop(); armedShowsArmAndBlinksItsDot(); everyWidgetStringHasGlyphs(); waitShowsWaitInPlaceOfTheState();

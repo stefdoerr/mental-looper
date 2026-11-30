@@ -326,7 +326,7 @@ static void fileLoadsThroughTheWorker() {
     writeTestWav(t + "/Audio Loops/x.wav", kPcm, 16, 2, 44100, 44100,
                  [](uint32_t i, int) { return 0.3 * std::sin(2.0 * M_PI * 220.0 * i / 44100.0); });
     Rig r; PieceWorker w(r.lp, root);
-    CHECK(listed(w, 1) && std::strcmp(w.listName(0), "x.wav") == 0);
+    CHECK(listed(w, 1) && std::strcmp(w.listName(0), "x") == 0);
     w.startFileLoad(w.listGeneration(), 1);
     CHECK(finish(r, w) == Result::FileLoaded);
     CHECK(r.lp.loopLength() + 64 >= 48000 && r.lp.loopLength() <= 48000 + 64 && r.lp.trim().file);

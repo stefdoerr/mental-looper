@@ -133,7 +133,8 @@ private:
             paths_ = root_.empty() ? std::vector<std::string>() : scanAudioFiles(files_, root_, kMaxFiles);
             const int b = 1 - pub_.load(std::memory_order_relaxed);
             for (size_t i = 0; i < paths_.size(); ++i) {
-                const std::string n = paths_[i].substr(std::min(paths_[i].size(), files_.size() + 1));
+                std::string n = paths_[i].substr(std::min(paths_[i].size(), files_.size() + 1));
+                n.resize(n.size() - 4);                                  // the shown name: no .wav (all have it)
                 std::snprintf(names_[b][i], kNameLen, "%s", n.c_str());
             }
             count_[b] = int(paths_.size());

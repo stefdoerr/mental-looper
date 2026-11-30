@@ -96,6 +96,7 @@ public:
         ramp_ = msToSamples(kRampMs, sr_);
         histLen_ = msToSamples(kHistoryMs, sr_);
         margin_ = msToSamples(kTrimMarginMs, sr_);
+        trimRest_ = msToSamples(kTrimRestMs, sr_);
         ringLen_ = std::max(histLen_, margin_);        // the ring keeps a margin; back-dates still stop at histLen_
         rawCap_ = cap_ + 2 * margin_;                  // index space plus the raw margins either side
         for (Part& pt : parts_)
@@ -259,6 +260,7 @@ public:
         }
         if (rawPost_) postRoll(n);                      // after a first close: once per block, not per sample
         if (gValid_) modPh_ = phaseIn(modPh_ + n, spb_);  // MOD's grid moves on: once per block, never with Sync off
+        if (restLeft_ && (restLeft_ -= std::min(restLeft_, n)) == 0) auditionTrim();   // heard from the next block
     }
 
     // Only one track records at a time: a press while another track records or overdubs first closes that one
@@ -272,7 +274,7 @@ public:
     // newPart()): any press cancels it, and only that (stopped: the restart that would start it, with it).
     void pressRec(int t) {
         if (!valid(t)) return;
-        pvLeft_ = 0;                                     // any press ends a trim's preview first
+        pvLeft_ = restLeft_ = 0;                         // any press ends a trim's preview first
         if (cancelNewPart()) return;
         if (pend_.kind && pend_.kind != Pending::Retrigger) {
             const bool same = pend_.t == t || pend_.kind == Pending::Restart;
@@ -400,7 +402,7 @@ public:
     void clearTrack(int t) {
         if (!valid(t)) return;
         if (t == trimTrack()) lockTrim();
-        pvLeft_ = 0;
+        pvLeft_ = restLeft_ = 0;
         Track& tr = cur()[t];
         ++changes_;                                      // clearAll() counts here too
         if (armed_ == t) armed_ = -1;
@@ -433,7 +435,7 @@ public:
     // it: a waiting new part goes either way (see newPart()). Another part turns the song off (the song's own switches
     // don't come here).
     void setPart(int p) {
-        pvLeft_ = 0;
+        pvLeft_ = restLeft_ = 0;
         if (!enabled_ || p < 0 || p >= kParts) return;
         newRec_ = startRec_ = -1;                        // stopped, a new part's start records nothing (it still comes)
         if (p == part_) { queued_ = -1; return; }
@@ -552,7 +554,7 @@ public:
     // Stopping: a pending End of loop or Fade stop is cancelled (the loops ramp back up; the song's Stop rewinds the
     // song: step 1 at the next part end, as the park would); otherwise the restart waits for the park.
     void restart() {
-        pvLeft_ = 0;
+        pvLeft_ = restLeft_ = 0;
         if (tp_ == Transport::Stopping) {
             if (stopMode_ != StopMode::Instant && !lg_.ended()) {
                 tp_ = Transport::Running;
@@ -874,8 +876,8 @@ public:
     float trimRaw(uint32_t r) const { return r < rawW_ ? rawSrc().raw(pool_, r) : 0.0f; }   // the raw take at r
     // Moves Start (edge 0) or End (edge 1) by samples, clamped to what is kept (lo..hi) and to a loop of minLoop_ to
     // maxRec_. Sync = Bars with a grid: whole bars, at least one: End moves a bar per call (by the sign), Start slides
-    // the window. Running: at once, played from where it is heard (see playTrim()), but on MOD's grid at the next pass
-    // top, so the loop stays on its bars; stopped: at once, with a preview. Nothing while the trim is closed.
+    // the window. It is heard once the knob rests kTrimRestMs (see auditionTrim()); until then what plays goes on (a
+    // preview fades out), and on MOD's grid only at the next pass top. Nothing while the trim is closed.
     void moveTrim(int edge, int32_t samples) {
         if (!trim_.open) return;
         const int64_t hi = rawW_, minL = minLoop_, maxL = maxRec_, d = samples;
@@ -895,9 +897,15 @@ public:
         } else if (edge == 0) s = std::max(std::max<int64_t>(0, e - maxL), std::min(s + d, e - minL));
         else e = std::max(s + minL, std::min(e + d, std::min(hi, s + maxL)));
         trim_.start = uint32_t(s); trim_.end = uint32_t(e);
-        if (tp_ == Transport::Stopped) { applyTrim(false); startPreview(edge); }
-        else if (tp_ == Transport::Running && !gValid_) playTrim(edge);
-        else trimPend_ = trim_.start != appStart_ || trim_.end != appEnd_;
+        trimPend_ = trim_.start != appStart_ || trim_.end != appEnd_;
+        if (pvLeft_ > fadeIn_) pvLeft_ = fadeIn_;
+        restEdge_ = edge; restLeft_ = trimRest_;
+    }
+    // The knob rested: stopped, the window and a preview; running off MOD's grid, the window at once (playTrim()).
+    void auditionTrim() {
+        if (!trim_.open) return;
+        if (tp_ == Transport::Stopped) { applyTrim(false); startPreview(restEdge_); }
+        else if (tp_ == Transport::Running && !gValid_) playTrim(restEdge_);
     }
     uint32_t capacityBlocks() const { return pool_.reserved(); }
     uint32_t maxTrackLength() const { return maxRec_; }
@@ -1068,7 +1076,8 @@ private:
     // top, step 1's part (switched to at once). A new part switched to while stopped (see newPart()): its track records
     // onto the loop from the start, back-dated by since as a press within the grace is (Auto Rec: armed).
     void start(uint32_t since) {
-        pvLeft_ = 0;
+        pvLeft_ = restLeft_ = 0;
+        if (trimPend_) applyTrim(false);                 // a move not yet heard: the loop starts with it
         if (song_) { step_ = -1; songNext(); }
         if (since) { advance(since); pos_ = (pos_ + since) % L_; }   // stopped: L_ is set
         tp_ = Transport::Running;
@@ -1896,7 +1905,7 @@ private:
         rawW_ = rawPost_ = 0;
         rawOn_ = false;
         trimPend_ = false;
-        seamAn_ = seamBn_ = pvLeft_ = 0;
+        seamAn_ = seamBn_ = pvLeft_ = restLeft_ = 0;
         trim_ = Trim();
         if (peaks_) std::fill(peaks_, peaks_ + nPeaks_, uint8_t(0));
         ++trimRev_;
@@ -1949,6 +1958,8 @@ private:
     Trim trim_;
     uint32_t appStart_ = 0, appEnd_ = 0;   // the window playing (trim_ holds the one set; running, it waits for the top)
     bool trimPend_ = false;
+    uint32_t restLeft_ = 0, trimRest_ = 0;   // samples until the trim knobs count as rested (0: none waits)
+    int restEdge_ = 0;                       // the edge moved last
     uint32_t pvPos_ = 0, pvLeft_ = 0, pvIn_ = 0;   // the stopped preview: its position, samples left, fade-in done
     static constexpr uint32_t kPeakChunk = 1024;   // raw samples per peak (the Trim widget's waveform)
     uint8_t* peaks_ = nullptr;

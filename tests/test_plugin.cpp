@@ -117,7 +117,7 @@ static void layout()
         const ParameterRanges& rg = P().getParameterRanges(i);
         CHECK(std::strcmp(P().getParameterSymbol(i), kTrimSym[k]) == 0 && P().getParameterGroupId(i) == 4);
         CHECK(P().isParameterInteger(i) && (P().getParameterHints(i) & (kParameterIsHidden | kParameterIsOutput)) == 0);
-        CHECK(rg.def == 0.0f && (k ? rg.min == -1048576.0f && rg.max == 1048576.0f : rg.min == 0.0f && rg.max == 999.0f));
+        CHECK(rg.def == 0.0f && rg.min == -1048576.0f && rg.max == 1048576.0f);
     }
     // Snap: the first port added after the release, at the end; a setting, 0-50 % of a loop, default 25.
     CHECK(kParamSnap == 89 && std::strcmp(P().getParameterSymbol(kParamSnap), "snap") == 0 && P().getParameterGroupId(kParamSnap) == 2);
@@ -1306,10 +1306,21 @@ static void savedTrimValuesDoNothingAtLoad() {
     CHECK(eng().empty() && !plug().pieceLoading() && !eng().trim().open);
 }
 
-// Final review 2: File past the list's end (or with no files) loads nothing, once, and B still records.
-static void filePastTheListDoesNothing() {
+// File steps through the list by clicks and stops at its ends: turning back from past the end moves at once. With no
+// files it loads nothing, and B still records.
+static void fileStopsAtTheListEnds() {
     freshPieces(); putWavs(); fresh(); runN(1);
-    set(kParamFile, 7); runN(400);
+    set(kParamFile, 7);                                                  // 7 clicks up: the last, c.wav
+    CHECK(waitFor([] { return !plug().pieceLoading() && eng().loopLength() == 72000; }));
+    set(kParamFile, 6); runN(10);                                        // one click back: b.wav, named at once
+    CHECK(std::string(plug().trimLine()) == "b");                       // over the loaded file's line
+    CHECK(waitFor([] { return !plug().pieceLoading() && eng().loopLength() == 48000; }));
+    set(kParamFile, -20);                                                // far down: the first, a.wav
+    CHECK(waitFor([] { return !plug().pieceLoading() && eng().loopLength() == 24000; }));
+    const std::string d = gRoot.substr(0, gRoot.rfind('/'));            // no files
+    for (const char* n : { "/a.wav", "/b.wav", "/c.wav" }) std::remove((d + n).c_str());
+    freshPieces(); runN(1);
+    set(kParamFile, 3); runN(400);
     CHECK(!plug().pieceLoading() && eng().empty() && std::string(plug().trimLine()) == "-");
     set(kParamRec, 1); runN(1); set(kParamRec, 0); runN(1);
     CHECK(eng().state(0) == ouro::TrackState::Recording);
@@ -1361,7 +1372,7 @@ int main()
     trackSelectRetargets();
     volumeProxyFollowsSelectedTrack(); panProxyFollowsSelectedTrack(); panHardLeftSilencesTheRight();
     trimKnobsDecodeDirectionAndSpeed(); fileLoadsAfterRestOnlyWhenEmpty(); fileFlurryLoadsOnlyTheLastAfterRest();
-    activateEndsTrimAndFileLoad(); savedTrimValuesDoNothingAtLoad(); filePastTheListDoesNothing();
+    activateEndsTrimAndFileLoad(); savedTrimValuesDoNothingAtLoad(); fileStopsAtTheListEnds();
     onoffFlipsSelectedAndReportsPort();
     settingsReachTheEngine();
     bypassSemantics();

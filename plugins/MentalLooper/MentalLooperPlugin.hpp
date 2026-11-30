@@ -141,21 +141,27 @@ public:
         return fStatus;
     }
     bool pieceLoading() const { return fLoading; }   // from Load (the stop) to the result; a file's too
-    // The Trim widget's line: a file loading, a status (CLEAR FIRST, NOT A WAV, LOAD ERROR), the open trim's file name
-    // or TAKE and its length, else the list entry under File (or -). Audio thread: a fixed buffer.
+    // The Trim widget's line: a file loading (its name and progress), a status (CLEAR FIRST, NOT A WAV, LOAD ERROR), the
+    // entry under File while it is not the one acted on, the open trim's file name or TAKE and its length, else the entry
+    // under File (or -). Audio thread: a fixed buffer.
     const char* trimLine() const
     {
-        if (fLoading) { std::snprintf(fTrimText, sizeof fTrimText, "LOADING %d%%", int(fWorker.progress() * 100.0f)); return fTrimText; }
+        if (fLoading)
+        {
+            if (!fFileLoading) { std::snprintf(fTrimText, sizeof fTrimText, "LOADING %d%%", int(fWorker.progress() * 100.0f)); return fTrimText; }
+            std::snprintf(fTrimText, sizeof fTrimText, "%.15s %d%%", fFileName, int(fWorker.progress() * 100.0f));
+            return fTrimText;
+        }
         if (fTrimMsgLeft) return fTrimMsg;
+        const char* n = fFileSel ? fWorker.listName(fFileSel - 1) : "";
+        if (fFileSel != fFileDone && *n) return n;
         const ouro::Looper::TrimInfo t = fEngine.trim();
         if (t.open)
         {
-            std::snprintf(fTrimText, sizeof fTrimText, "%.13s %.2fs", t.file ? fFileName : "TAKE",
+            std::snprintf(fTrimText, sizeof fTrimText, "%.14s %.2fs", t.file ? fFileName : "TAKE",
                           double(t.end - t.start) / getSampleRate());
             return fTrimText;
         }
-        const int f = std::min(999, std::max(0, int(std::lround(fVal[kParamFile]))));
-        const char* n = f ? fWorker.listName(f - 1) : "";
         return *n ? n : "-";
     }
     int loadedPiece() const { return std::min(16, std::max(0, int(std::lround(fVal[kParamPiece])))); }   // 0: none
@@ -370,7 +376,7 @@ protected:
             {"save",            "Save",               Trig, 0, 1, 0, ""},
             {"load",            "Load",               Trig, 0, 1, 0, ""},
             {"piece",           "Piece",              Int,  0, 16, 0, ""},
-            {"file",            "File",               Int,  0, 999, 0, ""},
+            {"file",            "File",               Int, -1048576, 1048576, 0, ""},
             {"trim_start",      "Trim Start",         Int, -1048576, 1048576, 0, ""},
             {"trim_end",        "Trim End",           Int, -1048576, 1048576, 0, ""},
         };
@@ -848,23 +854,31 @@ protected:
                 fEngine.moveTrim(k, d > 0.0f ? step : -step);
             }
         }
-        // File: the entry under the knob loads once the knob has rested kFileRestMs, into an empty session or over a
+        // File: each click steps the entry under it through the list, stopping at either end (so a turn past the end
+        // comes back at once). The entry loads once the knob has rested kFileRestMs, into an empty session or over a
         // file still trimmable; otherwise the Trim line says why. Turning it asks for a fresh list when the one held is
-        // old. The saved value is taken as is (nothing loads at a pedalboard's first run).
+        // old. Its value means nothing: the first run takes it as it is (nothing loads at a pedalboard's first run).
         {
-            const int file = num(kParamFile, 0, 999);
+            const int count = fWorker.listCount();
             fListAge += frames; fFileRest += frames;
-            if (fFirst) fFileDone = file;
-            else if (changed(kParamFile))
+            if (fFileSel > count) fFileSel = fFileDone = count;           // the list shrank: nothing loads by itself
+            if (!fFirst && changed(kParamFile))
             {
-                fFileRest = 0; fTrimMsgLeft = 0;
-                if (fListAge > uint64_t(3.0 * getSampleRate())) { fWorker.requestRescan(); fListAge = 0; }
+                const float d = fVal[kParamFile] - fPrev[kParamFile];
+                const int clicks = int(std::min(16.0f, std::fabs(std::round(d))));
+                if (clicks)
+                {
+                    fFileSel = std::max(count ? 1 : 0, std::min(count, fFileSel + (d > 0.0f ? clicks : -clicks)));
+                    fFileRest = 0; fTrimMsgLeft = 0;
+                    if (fListAge > uint64_t(3.0 * getSampleRate())) { fWorker.requestRescan(); fListAge = 0; }
+                }
             }
+            const int file = fFileSel;
             if (file != fFileDone && fFileRest >= uint64_t(kFileRestMs * 0.001 * getSampleRate()) && fWorker.idle()
                 && fSave == kNoSave)
             {
                 fFileDone = file;
-                if (file == 0 || file > fWorker.listCount()) {}   // nothing there (the line shows -)
+                if (file == 0) {}                                 // nothing there (the line shows -)
                 else if (!fEngine.canImport()) setTrimMsg("CLEAR FIRST", uint64_t(2.0 * getSampleRate()));
                 else
                 {
@@ -1204,7 +1218,8 @@ private:
     static constexpr float kTrimStepMs = 1.0f, kTrimFastClicks = 2.0f, kTrimWindowMs = 250.0f, kTrimMaxAccel = 512.0f;
     static constexpr double kFileRestMs = 500.0;   // File acts once it has rested this long
     float fTrimRecent[2] = {0.0f, 0.0f};    // Start's and End's recent clicks (decaying over about kTrimWindowMs)
-    int fFileDone = 0;                      // the File value last acted on (-1: none)
+    int fFileDone = 0;                      // the entry last acted on (-1: none)
+    int fFileSel = 0;                       // the entry under File: 1..listCount(), 0: none
     uint32_t fLoadGen = 0;                  // the list generation a file load started from
     uint64_t fFileRest = 0, fListAge = 0;   // samples since File moved; since the list was last asked for
     bool fFileLoading = false;              // the load running is a file's
