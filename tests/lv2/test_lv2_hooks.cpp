@@ -192,6 +192,25 @@ static void songWidgetShownLeadsToDraw(const LV2_Descriptor* d)
     d->cleanup(h);
 }
 
+// The Trim widget is accepted and drawn whole (128 x 37).
+static void trimWidgetShownLeadsToDraw(const LV2_Descriptor* d)
+{
+    gDraws.clear();
+    LV2_Handle h = d->instantiate(d, 48000, bundleDir.c_str(), fullFeatures);
+    connectAll(d, h);
+    d->activate(h);
+    auto wn = (const ALABS_HMI_WidgetNotification*)d->extension_data(ALABS_HMI__WidgetNotification);
+    CHECK(wn != nullptr);
+    if (wn == nullptr) { d->cleanup(h); return; }
+    ALABS_HMI_WidgetArea area = { sizeof(area), 128, 37, ALABS_HMI_PixelFormat_Mono1 };
+    wn->widget_shown(h, "trim", (ALABS_HMI_Widget)0x7, &area);
+    for (int i = 0; i < 40; ++i) d->run(h, 128);
+    CHECK(!gDraws.empty() && gDraws[0].w == 128 && gDraws[0].h == 37 && gDraws[0].bits.size() == 16 * 37);
+    wn->widget_hidden(h, (ALABS_HMI_Widget)0x7);
+    d->deactivate(h);
+    d->cleanup(h);
+}
+
 // The pieces widget (128 x 37) is drawn whole, and it is the pieces layout: the number rows (the same for any set of full
 // slots; slot 1 is selected at the start) equal renderPiecesWidget's.
 static void piecesWidgetShownLeadsToDraw(const LV2_Descriptor* d)
@@ -329,13 +348,16 @@ static void onlyVolumePortsHaveRangeSteps(const std::string& ttlPath)
 static void piecePortsBeforeBypass(const std::string& ttlPath)
 {
     CHECK(portIndex(ttlPath, "slot") == 5 + 76 && portIndex(ttlPath, "piece") == 5 + 79);
-    CHECK(portIndex(ttlPath, "progress") == 5 + 80 && portIndex(ttlPath, "song_step") == 5 + 84);
-    CHECK(portIndex(ttlPath, "snap") == 5 + 86);
+    CHECK(portIndex(ttlPath, "file") == 5 + 80 && portIndex(ttlPath, "trim_end") == 5 + 82);
+    CHECK(portIndex(ttlPath, "progress") == 5 + 83 && portIndex(ttlPath, "song_step") == 5 + 87);
+    CHECK(portIndex(ttlPath, "snap") == 5 + 89);
     std::ifstream ttl(ttlPath);
     std::string tok;
     int controls = 0;
     while (ttl >> tok) controls += tok == "lv2:ControlPort";
-    CHECK(controls == 87);
+    CHECK(controls == 90);
+    std::ifstream t2(ttlPath); const std::string all((std::istreambuf_iterator<char>(t2)), std::istreambuf_iterator<char>());
+    CHECK(all.find("lv2:symbol \"trim\" ; lv2:name \"Trim\"") != std::string::npos);   // the Trim widget
 }
 
 // rec and stop_clear are the momentary footswitches: their port blocks carry mod:preferMomentaryOnByDefault.
@@ -400,6 +422,7 @@ int main(int argc, char** argv)
     widgetShownLeadsToDraw(d);
     songWidgetShownLeadsToDraw(d);
     piecesWidgetShownLeadsToDraw(d);
+    trimWidgetShownLeadsToDraw(d);
     widgetShownWithoutDrawFeature(d);
     addressedRecGetsLabel(d, so.substr(0, so.size() - 3) + ".ttl");
     widgetRedrawsWhenProgressMoves(d, so.substr(0, so.size() - 3) + ".ttl");

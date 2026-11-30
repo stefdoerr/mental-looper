@@ -2,6 +2,7 @@
 #include "src/DistrhoPluginInternal.hpp"
 #include "signals.hpp"
 #include "test_util.hpp"
+#include "wav_writer.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -107,9 +108,19 @@ static void layout()
     }
     CHECK(P().getParameterRanges(kParamProgressLoops).def == 1.0f && P().getParameterRanges(kParamLooper).max == 5.0f);
     CHECK(kParamStep1Part == 44 && kParamSlot == 76 && kParamPiece == 79);
-    CHECK(kParamProgress == 80 && kParamBypass == 85 && P().getParameterCount() == 87);
+    CHECK(kParamFile == 80 && kParamTrimStart == 81 && kParamTrimEnd == 82);
+    CHECK(kParamProgress == 83 && kParamBypass == 88 && P().getParameterCount() == 90);
+    static const char* kTrimSym[] = { "file", "trim_start", "trim_end" };   // after Piece, in g5_pieces
+    for (uint32_t k = 0; k < 3; ++k)
+    {
+        const uint32_t i = kParamFile + k;
+        const ParameterRanges& rg = P().getParameterRanges(i);
+        CHECK(std::strcmp(P().getParameterSymbol(i), kTrimSym[k]) == 0 && P().getParameterGroupId(i) == 4);
+        CHECK(P().isParameterInteger(i) && (P().getParameterHints(i) & (kParameterIsHidden | kParameterIsOutput)) == 0);
+        CHECK(rg.def == 0.0f && (k ? rg.min == -1048576.0f && rg.max == 1048576.0f : rg.min == 0.0f && rg.max == 999.0f));
+    }
     // Snap: the first port added after the release, at the end; a setting, 0-50 % of a loop, default 25.
-    CHECK(kParamSnap == 86 && std::strcmp(P().getParameterSymbol(kParamSnap), "snap") == 0 && P().getParameterGroupId(kParamSnap) == 2);
+    CHECK(kParamSnap == 89 && std::strcmp(P().getParameterSymbol(kParamSnap), "snap") == 0 && P().getParameterGroupId(kParamSnap) == 2);
     CHECK(P().getParameterRanges(kParamSnap).min == 0.0f && P().getParameterRanges(kParamSnap).max == 50.0f && P().getParameterRanges(kParamSnap).def == 25.0f);
     CHECK((P().getParameterHints(kParamSnap) & (kParameterIsOutput | kParameterIsHidden)) == 0 && (P().getParameterHints(kParamSnap) & kParameterIsInteger) != 0);
     static const char* kPieceSym[] = { "slot", "save", "load", "piece" };   // before Bypass, in g5_pieces
@@ -1243,6 +1254,58 @@ static void faceSongStep() {
     set(kParamSong, 0); runN(2); CHECK(runUntil([] { return out(kParamSongStep) == 0; }, 400));
 }
 
+// Trimming the first loop, and starting from a file (trim design). Files go to <user files>/Audio Loops, gRoot's folder.
+static void putWavs() {                                              // a 0.5 s, b 1 s, c 1.5 s: 48 kHz mono
+    const std::string d = gRoot.substr(0, gRoot.rfind('/'));
+    mkdir(d.c_str(), 0777);
+    const char* names[] = { "/a.wav", "/b.wav", "/c.wav" };
+    for (int k = 0; k < 3; ++k)
+        writeTestWav(d + names[k], kPcm, 16, 1, 48000, 24000 * (k + 1), [](uint32_t f, int) { return 0.2 * std::sin(f * 0.03); });
+}
+static void trimKnobsDecodeDirectionAndSpeed() {
+    fresh(); recordLoop(); const auto t0 = eng().trim();
+    CHECK(t0.open);
+    for (int k = 1; k <= 3; ++k) { set(kParamTrimStart, float(k)); runN(75); }   // one click every 200 ms: 1 ms each
+    CHECK(eng().trim().start == t0.start + 3 * 48);
+    set(kParamTrimStart, 3 + 16); runN(1);                              // 16 clicks in one block: faster
+    CHECK(eng().trim().start > t0.start + 3 * 48 + 16 * 48);
+    const uint32_t s = eng().trim().start;
+    set(kParamTrimStart, 18); runN(75);                                 // down one: the other way
+    CHECK(eng().trim().start < s);
+    const uint32_t e = eng().trim().end;
+    set(kParamTrimEnd, 1); runN(75); CHECK(eng().trim().end == e + 48);
+}
+static void fileLoadsAfterRestOnlyWhenEmpty() {
+    freshPieces(); putWavs(); fresh(); runN(1);
+    set(kParamFile, 2); runN(10);                                       // under the rest: nothing yet
+    CHECK(!plug().pieceLoading() && eng().empty());
+    CHECK(waitFor([] { return eng().loopLength() == 48000 && !plug().pieceLoading(); }));   // b.wav, after the rest
+    CHECK(eng().trim().file && eng().transport() == ouro::Transport::Running);
+    fresh(); recordLoop(); set(kParamFile, 1); runN(200);              // a recorded loop: File does nothing
+    CHECK(!eng().trim().file && std::string(plug().trimLine()) == "CLEAR FIRST");
+}
+static void fileFlurryLoadsOnlyTheLastAfterRest() {                   // Review Focus 4
+    freshPieces(); putWavs(); fresh(); runN(1);
+    set(kParamFile, 1); runN(200);                                      // a.wav: loading or loaded
+    set(kParamFile, 2); runN(10); set(kParamFile, 3); runN(10);         // turned on meanwhile
+    CHECK(waitFor([] { return !plug().pieceLoading() && eng().loopLength() == 72000; }));   // c.wav in the end
+    runN(400); CHECK(eng().loopLength() == 72000);                      // and nothing after it
+}
+static void activateEndsTrimAndFileLoad() {                           // Review Focus 3
+    fresh(); recordLoop(); CHECK(eng().trim().open);
+    P().deactivate(); P().activate(); runN(1);
+    CHECK(!eng().trim().open && eng().empty());
+    freshPieces(); putWavs(); fresh(); runN(1); set(kParamFile, 3); runN(190);   // a load under way
+    P().deactivate(); P().activate(); runN(5);
+    CHECK(!plug().pieceLoading() && !eng().trim().open);
+}
+static void savedTrimValuesDoNothingAtLoad() {
+    freshPieces(); putWavs(); fresh();                                  // a pedalboard saved with these
+    set(kParamFile, 2); set(kParamTrimStart, 500); set(kParamTrimEnd, -300);
+    runN(400);
+    CHECK(eng().empty() && !plug().pieceLoading() && !eng().trim().open);
+}
+
 int main()
 {
     char dir[] = "build/tests/pluginXXXXXX";                         // pieces go to a fresh folder, never $HOME
@@ -1288,6 +1351,8 @@ int main()
     undoRedoClearTriggers();
     trackSelectRetargets();
     volumeProxyFollowsSelectedTrack(); panProxyFollowsSelectedTrack(); panHardLeftSilencesTheRight();
+    trimKnobsDecodeDirectionAndSpeed(); fileLoadsAfterRestOnlyWhenEmpty(); fileFlurryLoadsOnlyTheLastAfterRest();
+    activateEndsTrimAndFileLoad(); savedTrimValuesDoNothingAtLoad();
     onoffFlipsSelectedAndReportsPort();
     settingsReachTheEngine();
     bypassSemantics();

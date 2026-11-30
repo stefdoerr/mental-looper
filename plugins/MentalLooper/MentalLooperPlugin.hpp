@@ -13,6 +13,7 @@
 #include "hmi/LoopWidget.hpp"
 #include "hmi/SongWidget.hpp"
 #include "hmi/PiecesWidget.hpp"
+#include "hmi/TrimWidget.hpp"
 #include "hmi/FaceView.hpp"
 #include "hmi/lv2-hmi.h"
 
@@ -85,6 +86,8 @@ enum ParamIndex {
     kParamStep16Part, kParamStep16Repeats,
     // Saved pieces; Piece (hidden) is the piece last saved or loaded, which the pedalboard's first run loads.
     kParamSlot, kParamSave, kParamLoad, kParamPiece,
+    // Trimming the first loop, and starting from a file (page 2's second set of knobs; trim design).
+    kParamFile, kParamTrimStart, kParamTrimEnd,
     // The MOD face's outputs (hidden; modgui.ttl monitors them): hmi/FaceView.hpp.
     kParamProgress, kParamProgressLoops, kParamLooper, kParamTakeSecs, kParamSongStep,
     kParamBypass,
@@ -137,7 +140,23 @@ public:
         }
         return fStatus;
     }
-    bool pieceLoading() const { return fLoading; }   // from Load (the stop) to the result
+    bool pieceLoading() const { return fLoading; }   // from Load (the stop) to the result; a file's too
+    // The Trim widget's line: a file loading, a status (CLEAR FIRST, NOT A WAV, LOAD ERROR), the open trim's file name
+    // or TAKE and its length, else the list entry under File (or -). Audio thread: a fixed buffer.
+    const char* trimLine() const
+    {
+        if (fLoading) { std::snprintf(fTrimText, sizeof fTrimText, "LOADING %d%%", int(fWorker.progress() * 100.0f)); return fTrimText; }
+        if (fTrimMsgLeft) return fTrimMsg;
+        const ouro::Looper::TrimInfo t = fEngine.trim();
+        if (t.open)
+        {
+            std::snprintf(fTrimText, sizeof fTrimText, "%.13s %.2fs", t.file ? fFileName : "TAKE",
+                          double(t.end - t.start) / getSampleRate());
+            return fTrimText;
+        }
+        const int f = std::min(999, std::max(0, int(std::lround(fVal[kParamFile]))));
+        return f ? fWorker.listName(f - 1) : "-";
+    }
     int loadedPiece() const { return std::min(16, std::max(0, int(std::lround(fVal[kParamPiece])))); }   // 0: none
 
     // LV2 extension callbacks (MentalLooperPlugin.cpp), from non-RT host threads,
@@ -155,7 +174,8 @@ public:
 
     void widgetShown(const char* symbol, ALABS_HMI_Widget w, const ALABS_HMI_WidgetArea* area)
     {
-        const uint8_t kind = symbol == nullptr ? 0 : std::strcmp(symbol, "song_steps") == 0 ? 1 : std::strcmp(symbol, "piece_slots") == 0 ? 2 : 0;
+        const uint8_t kind = symbol == nullptr ? 0 : std::strcmp(symbol, "song_steps") == 0 ? 1 : std::strcmp(symbol, "piece_slots") == 0 ? 2
+                           : std::strcmp(symbol, "trim") == 0 ? 3 : 0;
         if (fWidgetDraw == nullptr || w == nullptr || area == nullptr || symbol == nullptr || (kind == 0 && std::strcmp(symbol, "loop") != 0)
             || area->pixelFormat != ALABS_HMI_PixelFormat_Mono1
             || area->width == 0 || area->width > kMaxW || area->height == 0 || area->height > kMaxH)
@@ -195,6 +215,9 @@ protected:
         case kParamRedo:     return ouro::kHmiRedo;
         case kParamOnOff:    return ouro::kHmiOnOff;
         case kParamVolume:   return ouro::kHmiVolume;
+        case kParamFile:     return ouro::kHmiFile;
+        case kParamTrimStart: return ouro::kHmiTrimStart;
+        case kParamTrimEnd:  return ouro::kHmiTrimEnd;
         default:             return -1;
         }
     }
@@ -346,6 +369,9 @@ protected:
             {"save",            "Save",               Trig, 0, 1, 0, ""},
             {"load",            "Load",               Trig, 0, 1, 0, ""},
             {"piece",           "Piece",              Int,  0, 16, 0, ""},
+            {"file",            "File",               Int,  0, 999, 0, ""},
+            {"trim_start",      "Trim Start",         Int, -1048576, 1048576, 0, ""},
+            {"trim_end",        "Trim End",           Int, -1048576, 1048576, 0, ""},
         };
         const Def& d = index >= kParamSlot ? pieces[index - kParamSlot] : defs[index];
         p.symbol = d.symbol;
@@ -406,6 +432,8 @@ protected:
         fHeld = fDone = fTapPending = fCRestart = false;
         fSinceTap = 0;
         fFaceAcc = 0;
+        fTrimRecent[0] = fTrimRecent[1] = 0.0f;
+        fTrimMsgLeft = 0;
     }
 
     void sampleRateChanged(double sr) override
@@ -454,7 +482,15 @@ protected:
                 return;
             }
             fLoading = fLent = false;
-            if (r == Result::Loaded)
+            if (fFileLoading)                   // a file: it plays at once; no piece is loaded now
+            {
+                fFileLoading = false;
+                if (r == Result::FileLoaded) { fEngine.restart(); request(kParamPiece, 0.0f); }
+                else if (r == Result::ListChanged) fFileDone = -1;   // the list was rebuilt: again after the rest
+                else if (r != Result::Cancelled) setTrimMsg(r == Result::NotAudio ? "NOT A WAV" : "LOAD ERROR", kUntilReplaced);
+                if (fEngine.empty()) request(kParamPiece, 0.0f);
+            }
+            else if (r == Result::Loaded)
             {
                 const ouro::PieceMeta& m = fWorker.loaded();   // valid until the next load
                 const char* bars = m.bars == 1 ? "BAR" : "BARS";
@@ -792,6 +828,53 @@ protected:
                 }
             }
         }
+        // The trim knobs: each change's direction and size in clicks (at most 16 a block); the step per click grows with
+        // their pace: kTrimStepMs, doubled per kTrimFastClicks clicks within about kTrimWindowMs, up to kTrimMaxAccel.
+        // Their saved values mean nothing: the first run takes them as they are.
+        {
+            const float decay = std::exp(-float(frames) / (kTrimWindowMs * 0.001f * float(getSampleRate())));
+            for (int k = 0; k < 2; ++k)
+            {
+                const uint32_t i = kParamTrimStart + uint32_t(k);
+                fTrimRecent[k] *= decay;
+                if (fFirst || !changed(i)) continue;
+                const float d = fVal[i] - fPrev[i], clicks = std::min(16.0f, std::fabs(std::round(d)));
+                if (clicks < 1.0f) continue;
+                fTrimRecent[k] += clicks;
+                const float a = std::exp2(std::floor(std::max(0.0f, fTrimRecent[k] - 1.0f) / kTrimFastClicks));
+                const float accel = a < kTrimMaxAccel ? a : kTrimMaxAccel;   // not std::min: no reference to the constant
+                const int32_t step = int32_t(std::lround(clicks * accel * kTrimStepMs * 0.001 * getSampleRate()));
+                fEngine.moveTrim(k, d > 0.0f ? step : -step);
+            }
+        }
+        // File: the entry under the knob loads once the knob has rested kFileRestMs, into an empty session or over a
+        // file still trimmable; otherwise the Trim line says why. Turning it asks for a fresh list when the one held is
+        // old. The saved value is taken as is (nothing loads at a pedalboard's first run).
+        {
+            const int file = num(kParamFile, 0, 999);
+            fListAge += frames; fFileRest += frames;
+            if (fFirst) fFileDone = file;
+            else if (changed(kParamFile))
+            {
+                fFileRest = 0; fTrimMsgLeft = 0;
+                if (fListAge > uint64_t(3.0 * getSampleRate())) { fWorker.requestRescan(); fListAge = 0; }
+            }
+            if (file != fFileDone && fFileRest >= uint64_t(kFileRestMs * 0.001 * getSampleRate()) && fWorker.idle()
+                && fSave == kNoSave)
+            {
+                fFileDone = file;
+                if (file == 0) {}
+                else if (!fEngine.canImport()) setTrimMsg("CLEAR FIRST", uint64_t(2.0 * getSampleRate()));
+                else
+                {
+                    std::snprintf(fFileName, sizeof fFileName, "%s", fWorker.listName(file - 1));
+                    fEngine.stop(ouro::StopMode::Instant);
+                    fWorker.startFileLoad(fWorker.listGeneration(), file);
+                    fLoading = fFileLoading = true;
+                }
+            }
+            if (fTrimMsgLeft != kUntilReplaced) fTrimMsgLeft -= std::min<uint64_t>(fTrimMsgLeft, frames);
+        }
         if (changed(kParamSlot)) fStatusLeft = 0;   // a status or question is about the slot it names
         const bool save = rising(kParamSave), load = rising(kParamLoad);
         if ((save || load) && fSave == kNoSave && fWorker.idle())   // while a save runs: ignored
@@ -849,8 +932,13 @@ protected:
         fDrawAcc += frames;
         if (fDrawAcc >= 960) { fDrawAcc %= 960; drawWidgets(); }
 
+        const ouro::Looper::TrimInfo tr = fEngine.trim();
+        const double us = 1e6 / getSampleRate();
+        const int startUs = int(std::lround((double(tr.start) - (tr.file ? 0.0 : double(tr.defStart))) * us));
+        const int endUs = int(std::lround((double(tr.end) - (tr.file ? 0.0 : double(tr.defEnd))) * us));
         fHmi.update({fEngine.state(sel), fEngine.nextAction(sel), fEngine.canRedo(sel), sel, fEngine.isOn(sel),
-                     fEngine.transport(), fEngine.armedTrack() == sel, fEngine.userWaiting(sel), fEngine.newPartTrack() >= 0});
+                     fEngine.transport(), fEngine.armedTrack() == sel, fEngine.userWaiting(sel), fEngine.newPartTrack() >= 0,
+                     tr.open, tr.file, startUs, endUs});
         updateFace(frames);
     }
 
@@ -874,14 +962,15 @@ private:
     {
         fWorker.halt();
         if (fEngine.snapshotHeld()) fEngine.dropSnapshot();
-        fSave = kNoSave; fLoading = fLent = false; fStatusLeft = 0;
+        fSave = kNoSave; fLoading = fLent = fFileLoading = false; fStatusLeft = 0;
     }
     // Dropped during a load (R9): the presses, and the ports the load sets from the piece (On, Volume, Pan, Part, Song, the
     // steps, and their proxies). Any other setting (Track, Step, Slot, Dry, Sync, ...) waits for the result.
     static bool droppedDuringLoad(uint32_t i)
     {
         return (i <= kParamPan4 && i != kParamTrack) || i == kParamStopPlay
-            || (i >= kParamPart && i <= kParamStep16Repeats && i != kParamStep) || i == kParamSave || i == kParamLoad;
+            || (i >= kParamPart && i <= kParamStep16Repeats && i != kParamStep) || i == kParamSave || i == kParamLoad
+            || i == kParamTrimStart || i == kParamTrimEnd;
     }
     void startLoad(int slot)                        // run() lends the engine once stopped and the worker asks
     {
@@ -889,6 +978,28 @@ private:
         fEngine.stop(ouro::StopMode::Instant);
         fWorker.startLoad(slot);
         fLoadSlot = slot; fLoading = true;
+    }
+    void setTrimMsg(const char* m, uint64_t samples) { fTrimMsg = m; fTrimMsgLeft = samples; }
+    // The Trim widget's view, w columns wide: the levels cached by the engine's trim revision (redrawn when they or the
+    // window change), the loop's edges, the line. While the engine is lent (a load), the last levels and edges stand.
+    ouro::TrimView trimView(uint16_t w)
+    {
+        ouro::TrimView v = {};
+        v.loading = fLoading;
+        v.line = trimLine();
+        if (!fLent)
+        {
+            const ouro::Looper::TrimInfo t = fEngine.trim();
+            const uint32_t rev = fEngine.trimRevision();
+            if (rev != fPeakRev || w != fPeakW) { fEngine.trimPeaks(fPeaks, w < kMaxW ? w : kMaxW); fPeakRev = rev; fPeakW = w; }
+            fTrimOpen = t.open;
+            fStartCol = t.open && t.hi > t.lo ? int(uint64_t(t.start - t.lo) * w / (t.hi - t.lo)) : -1;
+            fEndCol = t.open && t.hi > t.lo ? int(std::min<uint64_t>(w - 1, uint64_t(t.end - t.lo) * w / (t.hi - t.lo))) : -1;
+        }
+        v.open = fTrimOpen;
+        v.cols = fTrimOpen ? fPeaks : nullptr;
+        v.startCol = fStartCol; v.endCol = fEndCol;
+        return v;
     }
     // text: a format for n. A question shows 2 s, a transient status (SAVED) 3 s; any other (a failure, seen perhaps only
     // once the user is back on page 2) stays like a loaded piece's: until the next Slot change, Save or Load.
@@ -1017,7 +1128,8 @@ private:
                 const uint16_t sw = s.w.load(std::memory_order_relaxed), sh = s.h.load(std::memory_order_relaxed);
                 const uint8_t kind = s.kind.load(std::memory_order_relaxed);
                 size_t n;
-                if (kind == 2)
+                if (kind == 3) n = ouro::renderTrimWidget(trimView(sw), sw, sh, bits);
+                else if (kind == 2)
                 {
                     const int loaded = loadedPiece() - 1;
                     const ouro::PiecesView pv = { uint16_t(fWorker.fullSlots()), std::min(16, std::max(1, int(std::lround(fVal[kParamSlot])))) - 1, loaded, pieceStatus() };
@@ -1084,6 +1196,23 @@ private:
     uint64_t fStatusLeft = 0;               // samples the status still shows; 0: the selected slot's
     mutable char fStatus[24] = {};          // pieceStatus() writes the live ones here
 
+    // Trimming and files (run()). The trim knobs' speed curve: tune these on the Dwarf.
+    static constexpr float kTrimStepMs = 1.0f, kTrimFastClicks = 4.0f, kTrimWindowMs = 120.0f, kTrimMaxAccel = 512.0f;
+    static constexpr double kFileRestMs = 500.0;   // File acts once it has rested this long
+    float fTrimRecent[2] = {0.0f, 0.0f};    // Start's and End's recent clicks (decaying over about kTrimWindowMs)
+    int fFileDone = 0;                      // the File value last acted on (-1: none)
+    uint64_t fFileRest = 0, fListAge = 0;   // samples since File moved; since the list was last asked for
+    bool fFileLoading = false;              // the load running is a file's
+    char fFileName[64] = {};                // the file loading or loaded
+    const char* fTrimMsg = "";              // a status on the Trim line, for fTrimMsgLeft samples (kUntilReplaced: until File moves)
+    uint64_t fTrimMsgLeft = 0;
+    mutable char fTrimText[32] = {};        // trimLine() writes the live ones here
+    uint8_t fPeaks[128] = {};               // the Trim widget's levels (trimView), kMaxW columns
+    uint32_t fPeakRev = UINT32_MAX;
+    uint16_t fPeakW = 0;
+    int fStartCol = -1, fEndCol = -1;
+    bool fTrimOpen = false;
+
     ouro::HmiBridge fHmi;                           // labels and LEDs; inert without the host's HMI
     const ALABS_HMI_WidgetDraw* fWidgetDraw = nullptr;  // null: host can't show widgets
 
@@ -1094,7 +1223,7 @@ private:
     struct WidgetSlot {
         std::atomic<ALABS_HMI_Widget> handle{nullptr};
         std::atomic<uint16_t> w{0}, h{0};
-        std::atomic<uint8_t> kind{0};       // 0 loop, 1 song, 2 pieces; written before the handle is published
+        std::atomic<uint8_t> kind{0};       // 0 loop, 1 song, 2 pieces, 3 trim; written before the handle is published
         std::atomic<bool> drawing{false};   // run() is between loading the handle and finishing draw_bitmap
         ALABS_HMI_Widget drawn = nullptr;   // run() only: the handle last drawn (new handle = redraw all)
         uint8_t last[kMaxBytes] = {};       // run() only: the last bitmap drawn

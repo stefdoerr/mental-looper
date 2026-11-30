@@ -13,18 +13,24 @@
 
 namespace ouro {
 
-enum HmiPort : uint8_t { kHmiRec, kHmiStop, kHmiOnOff, kHmiVolume, kHmiRedo, kHmiPortCount };
+enum HmiPort : uint8_t { kHmiRec, kHmiStop, kHmiOnOff, kHmiVolume, kHmiRedo, kHmiFile, kHmiTrimStart, kHmiTrimEnd,
+                         kHmiPortCount };
 
 struct HmiView {                 // a constructor, not member defaults: GCC 4.9 (see Ramp in dsp/Looper.hpp)
     TrackState state; NextAction next; bool canRedo; int selected; bool on; Transport transport; bool armed;
     bool waiting;                // the user's press, arm or restart waits for the bar line
     bool newPart;                // B's double-tap waits for the end of the pass to start a new part
-    HmiView(TrackState s, NextAction n, bool redo, int sel, bool on0, Transport tp, bool arm, bool wait = false, bool np = false)
-        : state(s), next(n), canRedo(redo), selected(sel), on(on0), transport(tp), armed(arm), waiting(wait), newPart(np) {}
+    bool trimOpen, trimFile;     // the first loop's trim is open; it is a file's
+    int startUs, endUs;          // Start, End: a recording's offset from its presses, a file's time from its start (us)
+    HmiView(TrackState s, NextAction n, bool redo, int sel, bool on0, Transport tp, bool arm, bool wait = false, bool np = false,
+            bool trim = false, bool file = false, int start = 0, int end = 0)
+        : state(s), next(n), canRedo(redo), selected(sel), on(on0), transport(tp), armed(arm), waiting(wait), newPart(np),
+          trimOpen(trim), trimFile(file), startUs(start), endUs(end) {}
 };
 
 class HmiBridge {
 public:
+    HmiBridge() { for (int& s : sent_) s = -1; }
     void setFeature(const LV2_HMI_WidgetControl* wc) { wc_ = wc; }
 
     void addressed(HmiPort p, LV2_HMI_Addressing a, uint32_t caps)
@@ -73,6 +79,9 @@ private:
         case kHmiStop:   return (v.selected * 4 + (v.state == TrackState::Empty ? 3 : int(v.transport))) * 2 + v.on;
         case kHmiRedo:   return v.canRedo;
         case kHmiOnOff:  return v.selected * 2 + v.on;
+        case kHmiFile:   return 0;                                  // the label only
+        case kHmiTrimStart: return v.trimOpen ? v.startUs * 2 + v.trimFile : INT32_MIN;
+        case kHmiTrimEnd:   return v.trimOpen ? v.endUs * 2 + v.trimFile : INT32_MIN;
         default:         return v.selected;
         }
     }
@@ -118,6 +127,17 @@ private:
             break;
         case kHmiRedo:   label = v.canRedo ? "REDO" : "-"; break;   // ASCII: the Dwarf font has no em dash
         case kHmiOnOff:  std::snprintf(text, sizeof text, "%s %d", v.on ? "ON" : "OFF", v.selected + 1); break;
+        case kHmiFile:   label = "File"; break;
+        case kHmiTrimStart: case kHmiTrimEnd:
+            label = p == kHmiTrimStart ? "Start" : "End";
+            if (caps & LV2_HMI_AddressingCapability_Value) {
+                char t[24];
+                const int us = p == kHmiTrimStart ? v.startUs : v.endUs;
+                if (!v.trimOpen) std::snprintf(t, sizeof t, "-");
+                else std::snprintf(t, sizeof t, v.trimFile ? "%.3f s" : "%+.3f s", double(us) * 1e-6);
+                wc_->set_value(wc_->handle, a, t);
+            }
+            break;
         default:         std::snprintf(text, sizeof text, "Vol %d", v.selected + 1); break;
         }
         if (caps & LV2_HMI_AddressingCapability_Label) wc_->set_label(wc_->handle, a, label);
@@ -127,7 +147,7 @@ private:
 
     const LV2_HMI_WidgetControl* wc_ = nullptr;
     Slot slot_[kHmiPortCount];
-    int sent_[kHmiPortCount] = {-1, -1, -1, -1, -1};   // audio thread only
+    int sent_[kHmiPortCount];   // audio thread only (-1: send)
 };
 
 }  // namespace ouro

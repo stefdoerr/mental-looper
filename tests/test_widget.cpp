@@ -1,4 +1,5 @@
 #include "hmi/LoopWidget.hpp"
+#include "hmi/TrimWidget.hpp"
 #include "hmi/SongWidget.hpp"
 #include "hmi/PiecesWidget.hpp"
 #include "test_util.hpp"
@@ -643,8 +644,20 @@ static void loopWidgetShowsLoad()
     v.loading = false; CHECK(showsText(v, "FULL"));
 }
 
+static void trimWidgetDraws()                                        // the waveform, the marks, the line
+{
+    uint8_t cols[128] = {}; ouro::TrimView v = {}; v.open = true; v.cols = cols; v.startCol = 10; v.endCol = 100;
+    v.line = "TAKE 2.000 s";
+    uint8_t b[1024]; CHECK(ouro::renderTrimWidget(v, 128, 37, b) == 16 * 37);
+    CHECK(litIn(b, 128, 0, 0, 128, 28) == 2 * 28 && litIn(b, 128, 10, 0, 11, 28) == 28 && litIn(b, 128, 100, 0, 101, 28) == 28);
+    CHECK(litIn(b, 128, 0, 30, 128, 37) > 0);
+    cols[50] = 255; ouro::renderTrimWidget(v, 128, 37, b);
+    CHECK(litIn(b, 128, 50, 0, 51, 28) >= 26);                       // a full-scale column, inside the window
+}
+
 int main()
 {
+    trimWidgetDraws();
     sizeIsMono1(); barFillsProportionally(); emptyBarWhenNoLoop(); elapsedShownWhileRecording();
     marksReflectTracks(); selectedFrame(); ringsAroundSymbols(); stateText(); stateTextNotClipped(); tallThreshold(); layoutRows(); shortAreaBarOnly(); topAndBottomRowsBlank();
     stoppedShowsStop(); armedShowsArmAndBlinksItsDot(); everyWidgetStringHasGlyphs(); waitShowsWaitInPlaceOfTheState();

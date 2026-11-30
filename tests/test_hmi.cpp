@@ -188,8 +188,22 @@ static void noFeatureNoCalls()
     b.update(view(ouro::TrackState::Recording, ouro::NextAction::Play)); CHECK(gCalls.empty());
 }
 
+static void trimValueText()                                          // the Dwarf's text under Start and End
+{
+    gCalls.clear(); ouro::HmiBridge b; b.setFeature(&gFake);
+    b.addressed(ouro::kHmiTrimStart, A1, kAllCaps); b.addressed(ouro::kHmiTrimEnd, A2, kAllCaps);
+    auto v = view(ouro::TrackState::Playing, ouro::NextAction::Dub);
+    b.update(v);
+    CHECK(lastValue(A1) == "-" && lastValue(A2) == "-" && lastLabel(A1) == "Start" && lastLabel(A2) == "End");
+    v.trimOpen = true; v.startUs = 12000; v.endUs = -3000; b.update(v);           // a recording: from the presses
+    CHECK(lastValue(A1) == "+0.012 s" && lastValue(A2) == "-0.003 s");
+    v.trimFile = true; v.startUs = 1482000; v.endUs = 4000000; b.update(v);       // a file: from its start
+    CHECK(lastValue(A1) == "1.482 s" && lastValue(A2) == "4.000 s");
+}
+
 int main()
 {
+    trimValueText();
     labelsSentOnlyOnChange();
     recLabelShowsArmAndStop(); waitingBlinksFastInTheComingColour(); recLabelAndLedWhileANewPartWaits();
     stopLabelFollowsTheSelectedTrack(); stopLedShowsPlayStopAndTheTrack();
