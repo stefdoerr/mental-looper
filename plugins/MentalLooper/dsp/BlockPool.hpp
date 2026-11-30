@@ -13,7 +13,7 @@ namespace ouro {
 class BlockPool {
 public:
     static constexpr uint32_t kBlock = 4096;   // samples per block (16 KiB)
-    enum class Kind : uint8_t { Undo, Audio };
+    enum class Kind : uint8_t { Undo, Audio, Spare };   // Spare: audio kept on the side, given up first (allocSoft)
 
     BlockPool() = default;
     BlockPool(const BlockPool&) = delete;
@@ -51,9 +51,19 @@ public:
         meta_[b] = Meta{-1, 1, k};
         ++used_;
         undoUsed_ += undo;
+        spareUsed_ += k == Kind::Spare;
         return b;
     }
 
+    // An Audio block only while more than the margin stays free; refused quietly (no full(), latch or refusal count).
+    // For audio kept on the side (the first loop's raw copy): it yields to everything else.
+    int32_t allocSoft() { return freeCount_ + (reserved_ - highWater_) > margin_ ? alloc(Kind::Spare) : -1; }
+    // b becomes the kind k (the raw take that becomes the loop: Spare to Audio).
+    void setKind(int32_t b, Kind k) {
+        spareUsed_ += (k == Kind::Spare) - (meta_[b].kind == Kind::Spare);
+        undoUsed_ += (k == Kind::Undo) - (meta_[b].kind == Kind::Undo);
+        meta_[b].kind = k;
+    }
     void addRef(int32_t b) { ++meta_[b].refs; }
     bool shared(int32_t b) const { return meta_[b].refs > 1; }
     void free(int32_t b) {
@@ -61,6 +71,7 @@ public:
         freeList_[freeCount_++] = b;
         --used_;
         undoUsed_ -= meta_[b].kind == Kind::Undo;
+        spareUsed_ -= meta_[b].kind == Kind::Spare;
         full_ = false;
         if (latch_ && freeCount_ + (reserved_ - highWater_) >= margin_) latch_ = false;
     }
@@ -76,6 +87,7 @@ public:
     uint32_t used() const { return used_; }                // every block
     uint32_t usedBlocks() const { return used_; }          // the same (test_pool)
     uint32_t undoUsed() const { return undoUsed_; }
+    uint32_t spareUsed() const { return spareUsed_; }
     uint32_t budgetBlocks() const { return budget_; }
     uint32_t reserved() const { return reserved_; }        // every block there is
     uint32_t refusals() const { return refusals_; }        // Audio blocks refused (no block left), since reserve()
@@ -88,12 +100,13 @@ private:
     void release() {
         std::free(data_); std::free(meta_); std::free(freeList_);
         data_ = nullptr; meta_ = nullptr; freeList_ = nullptr;
-        reserved_ = budget_ = used_ = undoUsed_ = highWater_ = freeCount_ = refusals_ = 0;
+        reserved_ = budget_ = used_ = undoUsed_ = spareUsed_ = highWater_ = freeCount_ = refusals_ = 0;
         full_ = latch_ = false;
     }
     float*   data_ = nullptr;
     Meta*    meta_ = nullptr;
     int32_t* freeList_ = nullptr;
+    uint32_t spareUsed_ = 0;
     uint32_t reserved_ = 0, budget_ = 0, used_ = 0, undoUsed_ = 0, highWater_ = 0, freeCount_ = 0, refusals_ = 0;
     uint32_t margin_ = 1;
     bool full_ = false, latch_ = false;

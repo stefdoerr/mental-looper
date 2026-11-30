@@ -95,14 +95,18 @@ public:
         fadeOut_ = msToSamples(kPunchOutFadeMs, sr_);
         ramp_ = msToSamples(kRampMs, sr_);
         histLen_ = msToSamples(kHistoryMs, sr_);
+        margin_ = msToSamples(kTrimMarginMs, sr_);
+        ringLen_ = std::max(histLen_, margin_);        // the ring keeps a margin; back-dates still stop at histLen_
+        rawCap_ = cap_ + 2 * margin_;                  // index space plus the raw margins either side
         for (Part& pt : parts_)
             for (Track& tr : pt)
-                if (!tr.buf.init(cap_)) return fail();
+                if (!tr.buf.init(rawCap_)) return fail();
         for (Part& pt : snap_)
             for (Track& tr : pt)
-                if (!tr.buf.init(cap_)) return fail();
-        if (!(hist_ = static_cast<float*>(std::calloc(histLen_, sizeof(float))))) return fail();
-        if (!(histUsed_ = static_cast<float*>(std::calloc(histLen_, sizeof(float))))) return fail();
+                if (!tr.buf.init(rawCap_)) return fail();
+        if (!rawBuf_.init(rawCap_)) return fail();
+        if (!(hist_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
+        if (!(histUsed_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
         const uint64_t track = uint64_t(cap_) * sizeof(float), least = track + (uint64_t(16) << 20);
         uint64_t bytes = poolBytes ? poolBytes : kTracks * track + (uint64_t(kMaxBudgetMb) << 20);
         while (bytes > SIZE_MAX || !pool_.reserve(size_t(bytes))) {
@@ -144,6 +148,7 @@ public:
         restartQueued_ = false;
         lg_ = LoopGain{};
         xf_ = 0;
+        endRaw();
     }
 
     // The mix is in mono units (a centred track: 1 on both sides); kCentre, the constant-power law's centre, is its
@@ -209,7 +214,7 @@ public:
             }
             const uint32_t h = histW_;
             hist_[h] = x;
-            if (++histW_ == histLen_) histW_ = 0;
+            if (++histW_ == ringLen_) histW_ = 0;
             float yL = dry_.next(dryTo, ramp_) * x, yR = yL, used = 0.0f;
             if (recTrack_ >= 0) {                        // first recording, into an empty buffer (see startFirst)
                 // closeFirst() rewrites the last D. fadeInGain(rec_), over recFadeIn_ (0 after a lead-in). Refused
@@ -217,6 +222,7 @@ public:
                 if (float* s = sample(cur()[recTrack_], rec_)) {
                     *s = x * (used = rec_ < recFadeIn_ ? float(rec_) / float(fadeIn_) : 1.0f);
                     ++rec_;
+                    rawPut(x);                           // the raw take: unfaded, in step with rec_
                 }
             } else if (L_ && tp_ != Transport::Stopped) {   // stopped: only the dry path, nothing moves
                 Part& P = cur();                         // the current part's tracks (a switch below changes it)
@@ -243,6 +249,7 @@ public:
             outL[i] = softclip(kCentre * yL);
             outR[i] = softclip(kCentre * yR);
         }
+        if (rawPost_) postRoll(n);                      // after a first close: once per block, not per sample
         if (gValid_) modPh_ = phaseIn(modPh_ + n, spb_);  // MOD's grid moves on: once per block, never with Sync off
     }
 
@@ -647,7 +654,7 @@ public:
     size_t undoBytes() const { return size_t(pool_.undoUsed()) * BlockPool::kBlock * sizeof(float); }
     // A write of track audio found the pool full with no undo layer left to give up; until a block comes back.
     bool memoryFull() const { return pool_.latched(); }
-    uint32_t blocksUsed() const { return pool_.used(); }
+    uint32_t blocksUsed() const { return pool_.used() - pool_.spareUsed(); }   // the loops and undo, not the raw take
 
     TrackState state(int t) const { return valid(t) ? cur()[t].state : TrackState::Empty; }
     NextAction nextAction(int t) const {
@@ -796,6 +803,14 @@ public:
         tp_ = Transport::Stopped;
         songHome();
     }
+    // Trimming the first loop. Positions are raw: 0 is the earliest sample kept (the first loop's pre-roll, or a file's
+    // start); lo..hi is what is kept, start..end the loop, defStart..defEnd where it was before any trim.
+    struct TrimInfo { bool open, file; uint32_t lo, hi, start, end, defStart, defEnd; };
+    TrimInfo trim() const {
+        return TrimInfo{trim_.open, trim_.file, 0, rawW_, trim_.start, trim_.end, trim_.defStart, trim_.defEnd};
+    }
+    int trimTrack() const { return trim_.open ? trim_.track : -1; }
+    float trimRaw(uint32_t r) const { return r < rawW_ ? rawBuf_.raw(pool_, r) : 0.0f; }   // the raw take at r
     uint32_t capacityBlocks() const { return pool_.reserved(); }
     uint32_t maxTrackLength() const { return maxRec_; }
     uint32_t audioRefusals() const { return pool_.refusals(); }
@@ -899,7 +914,7 @@ private:
     }
     // A first recording ended without a loop (aborted, cleared, too short): nothing is recorded, so a queued switch
     // happens now, as setPart() does then.
-    void noFirstLoop() { recTrack_ = -1; if (queued_ >= 0) switchPart(queued_); }
+    void noFirstLoop() { recTrack_ = -1; endRaw(); if (queued_ >= 0) switchPart(queued_); }
     // The longest non-empty track's position; its length goes to len. Lowest index on ties; none longer than L: pos_, L.
     uint32_t longest(uint32_t& len) const {
         uint32_t p = pos_;
@@ -1054,8 +1069,15 @@ private:
     // the buffer's end, so buf[0] is the line, and closeFirst() adds them just before the loop's end. The fade-in is
     // theirs. The buffer is empty: L unset, every track was reset or threw its take away (see undo()).
     void startFirst(int t, uint32_t back, uint32_t lead = 0) {
+        // The raw take: up to a margin of history before index 0 (a lead-in included), then the back-dated start, raw.
+        endRaw();
+        rawOn_ = true;
+        const uint32_t take = back - lead, pre = std::min(margin_, ringLen_ - take);
+        for (uint32_t k = 0; k < pre + take; ++k) rawPut(hist_[(histW_ + ringLen_ - (pre + take) + k) % ringLen_]);
+        trim_.defStart = pre;
+        trim_.track = t;
         for (uint32_t i = 0; i < back; ++i) {
-            const float v = hist_[(histW_ + histLen_ - back + i) % histLen_] * fadeInGain(i);
+            const float v = hist_[(histW_ + ringLen_ - back + i) % ringLen_] * fadeInGain(i);
             if (float* s = sample(cur()[t], i < lead ? cap_ - lead + i : i - lead)) *s = v;
         }
         rec_ = back - lead;
@@ -1120,7 +1142,7 @@ private:
         if (n > len + a) addFold(tr, 0, n - a - len);   // [len, n - a) onto [0, n - a - len); its end frees them (endOp)
         for (uint32_t i = 0; i < b; ++i)                // index i - b
             if (float* s = sample(tr, (i + len - b % len) % len)) *s += tr.buf.get(pool_, cap_ - b + i);
-        if (n <= len + a) tr.buf.zero(pool_, len, cap_);   // past len nothing is read again: its blocks go back
+        if (n <= len + a) tr.buf.zeroFrom(pool_, len);   // past len nothing is read again: its blocks go back
     }
 
     // Without a grid the close is back-dated by the trigger latency: L = r - recD_. With one it lands on the last line
@@ -1160,7 +1182,7 @@ private:
         const uint32_t n = std::min(D, histLen_);                     // the share the last n inputs went to the base
         for (uint32_t i = 0; i < n; ++i) {
             const uint32_t k = D - n + i;
-            histUsed_[(histW_ + histLen_ - n + i) % histLen_] = k < T ? float(T - k) / float(T) : 0.0f;
+            histUsed_[(histW_ + ringLen_ - n + i) % ringLen_] = k < T ? float(T - k) / float(T) : 0.0f;
         }
         tr.tailEnd = rec_ >= L && D < T ? T : 0;                      // the rest goes straight in while playing
         const uint32_t lead = recLead_;                               // a lead-in covers [L - lead, L)
@@ -1168,12 +1190,12 @@ private:
             for (uint32_t i = 0; i < std::min(fadeIn_, rec_); ++i) {
                 const float g = float(i) / float(fadeIn_);
                 if (float* s = sample(tr, rec_ - 1 - i)) *s *= g;
-                histUsed_[(histW_ + histLen_ - 1 - i) % histLen_] *= g;   // fadeIn_ <= histLen_
+                histUsed_[(histW_ + ringLen_ - 1 - i) % ringLen_] *= g;   // fadeIn_ <= histLen_
             }
         }
         for (uint32_t i = 0; i < lead; ++i)                           // just before the top
             if (float* s = sample(tr, L - lead + i)) *s += tr.buf.get(pool_, cap_ - lead + i);
-        tr.buf.zero(pool_, L, cap_);                                  // the tail and lead-in are in: past L is dead
+        tr.buf.zeroFrom(pool_, L);                                    // the tail and lead-in are in: past L is dead
         L_ = L;
         bars_ = bars;
         // D mod L (D can exceed L), or r if rounded up. After a tempo change during the recording D is not the
@@ -1184,6 +1206,12 @@ private:
         tr.pos = tr.tailAt = pos_;                                    // the tail, if any, starts here (pos_ = D)
         tr.phase = 0;                                                 // laid out by base phase
         tr.state = TrackState::Playing;
+        if (rawOn_) {                                   // the raw take is whole: the trim opens; a margin more follows
+            trim_.open = true;
+            trim_.start = trim_.defStart; trim_.end = trim_.defEnd = trim_.defStart + L;
+            rawPost_ = margin_;
+            rawPostFrom_ = at_;                        // this block's samples from at_ on came after the close
+        }
         if (songPart() == part_) { step_ = 0; pass_ = 0; }           // the song counts from here; else at the part end
         // No track ramp: the loops fade in instead. Rounded up onto the lead-in's middle, though, the track ramps in.
         tr.gain.snap(rec_ < L && rec_ + lead > L ? 0.0f : target(tr));
@@ -1240,7 +1268,7 @@ private:
         // reachable by foot at the 3 ms default (MIDI/automation only); fix by trimming presses as well, once a cancel
         // takes its shares back out of the history. An arm always trims.
         for (uint32_t i = 0; i < D; ++i) {
-            const uint32_t k = (histW_ + histLen_ - D + i) % histLen_;
+            const uint32_t k = (histW_ + ringLen_ - D + i) % ringLen_;
             const float rest = std::max(0.0f, 1.0f - histUsed_[k]);
             const float e = cont ? rest : split ? std::min(fadeInGain(i), rest) : fadeInGain(i);
             write(tr, dub, hist_[k] * e);
@@ -1375,7 +1403,7 @@ private:
     }
     [[gnu::noinline]] float* makeRoom(Track& tr, uint32_t i) {   // out of line: sample() runs per sample written
         float* s = nullptr;
-        while (!s && (dropUndoneBase(tr) || evict())) s = tr.buf.at(pool_, i);
+        while (!s && (dropRaw() || dropUndoneBase(tr) || evict())) s = tr.buf.at(pool_, i);
         return s;
     }
     // R3: an undone base is redo only, the oldest redo entry: a refused loop write gives it up whole (its redo layers
@@ -1396,7 +1424,7 @@ private:
         if (wr.n >= tr.len) tr.layers[wr.layer].d.accumulate(pool_, wr.c, wr.n % tr.len, v);
         else {
             while (!tr.layers[wr.layer].d.append(pool_, v))
-                if (!evict()) { wr.lost = true; pool_.markFull(); break; }
+                if (!dropRaw() && !evict()) { wr.lost = true; pool_.markFull(); break; }   // the raw take goes first
         }
     }
 
@@ -1471,7 +1499,7 @@ private:
         tr.nOps = 0;
         tr.buf.clear(pool_);
     }
-    void drop(Track& tr) { wipe(tr); tr.len = tr.pos = tr.phase = 0; }   // wipe, and no cycle left
+    void drop(Track& tr) { wipe(tr); tr.len = tr.pos = tr.phase = 0; tr.buf.setOrigin(0); }   // wipe, and no cycle left
 
     // layer >= 0: d is that layer's delta; -1: the op owns d.
     // ponytail: an op lasts one pass of its track, up to 5 min on a long one, and holds its slot that long: presses past
@@ -1514,7 +1542,7 @@ private:
         --tr.nOps;
         // A fold op's last part: the overshoot is in, nothing past len is read again, its blocks go back
         if (fold && std::none_of(tr.ops, tr.ops + tr.nOps, [](const Op& o) { return o.fold; }))
-            tr.buf.zero(pool_, tr.len, cap_);
+            tr.buf.zeroFrom(pool_, tr.len);
     }
 
     // The stop's end: every playhead goes to the top (see toTop()). A switch's outgoing part freezes (its fades ended
@@ -1651,9 +1679,35 @@ private:
         if (out_ == p) out_ = -1;
     }
 
+    // The raw take's next sample, written softly: a refused block stops the raw take for good (the trim yields).
+    void rawPut(float x) {
+        if (!rawOn_) return;
+        if (float* s = rawW_ < rawCap_ ? rawBuf_.rawAt(pool_, rawW_, true) : nullptr) { *s = x; ++rawW_; }
+        else rawOn_ = false;
+    }
+    bool dropRaw() {                                     // a refused loop write: the raw take goes first, the trim with it
+        if (!rawBuf_.blocks()) return false;
+        endRaw();
+        return true;
+    }
+    // The block's inputs from rawPostFrom_ on go to the raw take (unheard), from the history ring: in may alias out.
+    void postRoll(uint32_t n) {
+        const uint32_t k = std::min(n - std::min(rawPostFrom_, n), rawPost_);
+        for (uint32_t i = 0; i < k; ++i) rawPut(hist_[(histW_ + ringLen_ - (n - rawPostFrom_) + i) % ringLen_]);
+        rawPost_ = rawOn_ ? rawPost_ - k : 0;
+        rawPostFrom_ = 0;
+    }
+    void endRaw() {                                      // no raw take, no trim
+        rawBuf_.clear(pool_);
+        rawBuf_.setOrigin(0);
+        rawW_ = rawPost_ = 0;
+        rawOn_ = false;
+        trim_ = Trim();
+    }
+
     bool fail() { release(); return false; }
     void release() {
-        reset();                                         // returns the blocks while the pool still exists
+        reset();                                         // returns the blocks while the pool still exists (raw too)
         dropSnapshot();
         for (Part& pt : parts_)                          // a buffer's table stays to its next init
             for (Track& tr : pt) { delete[] tr.layers; tr.layers = nullptr; }
@@ -1681,7 +1735,19 @@ private:
     BlockPool pool_;                 // the tracks' audio (Audio) and the overdub layer deltas for undo/redo (Undo)
     float* hist_ = nullptr;          // input history ring, for back-dating presses
     float* histUsed_ = nullptr;      // per history input: the envelope share already written somewhere (splits)
-    uint32_t histLen_ = 0, histW_ = 0;
+    uint32_t histLen_ = 0, histW_ = 0;   // histLen_: the back-date limit (kHistoryMs); the ring is ringLen_ long
+    uint32_t ringLen_ = 0, margin_ = 0, rawCap_ = 0;
+    // The first loop's raw take (the trim): the input before its first press, the take and after its close, unprocessed,
+    // in raw positions from 0. Until a trim the track plays its own processed buffer, as without a trim.
+    TrackBuf rawBuf_;
+    uint32_t rawW_ = 0, rawPost_ = 0;   // the next raw position; post-roll samples still to write after the close
+    uint32_t rawPostFrom_ = 0;          // the post-roll's first sample in the block the close came in (else 0)
+    bool rawOn_ = false;                // raw writes go on (a refused block ends them)
+    struct Trim {                       // a constructor, not member defaults: GCC 4.9 (see Ramp)
+        bool open, file; int track; uint32_t start, end, defStart, defEnd;
+        Trim() : open(false), file(false), track(-1), start(0), end(0), defStart(0), defEnd(0) {}
+    };
+    Trim trim_;
     double sr_ = 48000.0;
     uint32_t cap_ = 0;               // samples per track buffer: maxRec_ plus 1 s of slack (the lead-in aside)
     uint32_t maxRec_ = 0, minLoop_ = 0, fadeIn_ = 0, fadeOut_ = 0, ramp_ = 0;
