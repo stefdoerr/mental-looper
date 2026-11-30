@@ -997,10 +997,12 @@ private:
             fTrimOpen = t.open;
             fStartCol = t.open && t.hi > t.lo ? int(uint64_t(t.start - t.lo) * w / (t.hi - t.lo)) : -1;
             fEndCol = t.open && t.hi > t.lo ? int(std::min<uint64_t>(w - 1, uint64_t(t.end - t.lo) * w / (t.hi - t.lo))) : -1;
+            const uint32_t ph = fEngine.trimPlayhead();
+            fPlayCol = t.open && t.hi > t.lo && ph >= t.lo && ph < t.hi ? int(uint64_t(ph - t.lo) * w / (t.hi - t.lo)) : -1;
         }
         v.open = fTrimOpen;
         v.cols = fTrimOpen ? fPeaks : nullptr;
-        v.startCol = fStartCol; v.endCol = fEndCol;
+        v.startCol = fStartCol; v.endCol = fEndCol; v.playCol = fPlayCol;
         return v;
     }
     // text: a format for n. A question shows 2 s, a transient status (SAVED) 3 s; any other (a failure, seen perhaps only
@@ -1199,7 +1201,7 @@ private:
     mutable char fStatus[24] = {};          // pieceStatus() writes the live ones here
 
     // Trimming and files (run()). The trim knobs' speed curve: tune these on the Dwarf.
-    static constexpr float kTrimStepMs = 1.0f, kTrimFastClicks = 4.0f, kTrimWindowMs = 120.0f, kTrimMaxAccel = 512.0f;
+    static constexpr float kTrimStepMs = 1.0f, kTrimFastClicks = 2.0f, kTrimWindowMs = 250.0f, kTrimMaxAccel = 512.0f;
     static constexpr double kFileRestMs = 500.0;   // File acts once it has rested this long
     float fTrimRecent[2] = {0.0f, 0.0f};    // Start's and End's recent clicks (decaying over about kTrimWindowMs)
     int fFileDone = 0;                      // the File value last acted on (-1: none)
@@ -1213,7 +1215,7 @@ private:
     uint8_t fPeaks[128] = {};               // the Trim widget's levels (trimView), kMaxW columns
     uint32_t fPeakRev = UINT32_MAX;
     uint16_t fPeakW = 0;
-    int fStartCol = -1, fEndCol = -1;
+    int fStartCol = -1, fEndCol = -1, fPlayCol = -1;
     bool fTrimOpen = false;
 
     ouro::HmiBridge fHmi;                           // labels and LEDs; inert without the host's HMI

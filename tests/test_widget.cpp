@@ -646,13 +646,17 @@ static void loopWidgetShowsLoad()
 
 static void trimWidgetDraws()                                        // the waveform, the marks, the line
 {
-    uint8_t cols[128] = {}; ouro::TrimView v = {}; v.open = true; v.cols = cols; v.startCol = 10; v.endCol = 100;
+    uint8_t cols[128] = {}; ouro::TrimView v = {}; v.open = true; v.cols = cols; v.startCol = 10; v.endCol = 100; v.playCol = -1;
     v.line = "TAKE 2.000 s";
     uint8_t b[1024]; CHECK(ouro::renderTrimWidget(v, 128, 37, b) == 16 * 37);
     CHECK(litIn(b, 128, 0, 0, 128, 28) == 2 * 28 && litIn(b, 128, 10, 0, 11, 28) == 28 && litIn(b, 128, 100, 0, 101, 28) == 28);
     CHECK(litIn(b, 128, 0, 30, 128, 37) > 0);
     cols[50] = 255; ouro::renderTrimWidget(v, 128, 37, b);
     CHECK(litIn(b, 128, 50, 0, 51, 28) >= 26);                       // a full-scale column, inside the window
+    v.playCol = 60; ouro::renderTrimWidget(v, 128, 37, b);
+    CHECK(litIn(b, 128, 60, 0, 61, 28) == 28);                      // the playhead: the column inverted
+    v.playCol = 50; ouro::renderTrimWidget(v, 128, 37, b);
+    CHECK(litIn(b, 128, 50, 0, 51, 28) <= 2);                       // over a full bar: a gap
 }
 
 int main()

@@ -51,10 +51,30 @@ static void startAndEndMoveTheLoop() {
     r.lp.moveTrim(1, 4800); CHECK(r.lp.loopLength() == 28800);           // stopped: at once
     r.lp.moveTrim(0, -2400); CHECK(r.lp.loopLength() == 31200 && r.lp.trim().start == r.lp.trim().defStart - 2400);
 }
-static void runningChangesWaitForThePassTop() {
-    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
-    r.silence(6000); r.lp.moveTrim(1, 2400); CHECK(r.lp.loopLength() == 24000);
-    r.silence(24000 - r.lp.position()); CHECK(r.lp.loopLength() == 26400);
+// Playing, a move is heard at once (as on the K.O.): Start plays from the new start, End from a second before the new
+// end, through the join; the old read crossfades out.
+static void runningMovesPlayAtOnce() {
+    Rig r; r.lp.setTailMs(0); recordBase(r, 96000, 0.1f);                 // a 2 s loop
+    r.silence(6000); r.lp.moveTrim(0, 2400);
+    auto t = r.lp.trim();
+    CHECK(r.lp.loopLength() == 96000 - 2400 && r.lp.position() == 0);
+    auto o = r.capture(20000);
+    float worst = 0.0f;
+    for (uint32_t k = 300; k < 20000; ++k) worst = std::max(worst, std::fabs(o[k] - r.lp.trimRaw(t.start + k)));
+    CHECK(worst < 1e-5f);
+    r.lp.moveTrim(1, 2400); t = r.lp.trim();
+    CHECK(r.lp.loopLength() == 96000 && r.lp.position() == 96000 - 48000);
+    o = r.capture(60000); worst = 0.0f;                                   // the last second, then on into the start
+    for (uint32_t k = 300; k < 48000; ++k) worst = std::max(worst, std::fabs(o[k] - r.lp.trimRaw(t.start + 48000 + k)));
+    for (uint32_t k = 300; k < 12000; ++k) worst = std::max(worst, std::fabs(o[48000 + k] - r.lp.trimRaw(t.start + k)));
+    CHECK(worst < 1e-5f && r.lp.transport() == ouro::Transport::Running);
+}
+static void startMovedPastThePlayheadFadesTheOldReadOut() {   // the old read is before the new Start: the raw take's
+    Rig r; r.lp.setTailMs(0); recordBase(r, 96000, 0.1f);
+    r.silence(1000); const float before = r.lp.trimRaw(r.lp.trim().start + 1000);
+    r.lp.moveTrim(0, 4800);
+    const auto o = r.capture(400);
+    CHECK(std::fabs(o[0] - before) < 0.01f && peak(o) <= 0.11f);      // it goes on from where it was, no jump
 }
 static void trimmedLoopPlaysTheRawWindow() {        // the window is the input itself, past the old seam's fold
     Rig r; r.lp.setTailMs(0); RampSrc g;
@@ -72,7 +92,7 @@ static void trimmedSeamIsClickFree() {               // a sine cut mid-wave both
     Rig r; r.lp.setTailMs(20); const auto in = sine(220, 0.2f, 48000 * 4);   // one sine: the post-roll continues it
     r.feed(slice(in, 0, 48000)); r.lp.pressRec(0); r.feed(slice(in, 48000, 72000)); r.lp.pressRec(0);
     r.feed(slice(in, 72000, 48000 * 4));
-    r.lp.moveTrim(0, 137); r.lp.moveTrim(1, 311); r.silence(60000);  // the switch at the top: from the old End's sound
+    r.lp.moveTrim(0, 137); r.lp.moveTrim(1, 311); r.silence(60000);  // at once: from the sound playing
     CHECK(r.lp.loopLength() == 24000 - 137 + 311);
     CHECK(maxStep(wrap(r.loopImage())) < 2.5f * sineStep(220, 0.2f));
     CHECK(maxStep(slice(r.out, r.out.size() - 60000 - 24000, r.out.size())) < 2.5f * sineStep(220, 0.2f));   // the switch too
@@ -88,7 +108,8 @@ static void syncKeepsWholeBars() {                   // SyncRig: 120 BPM 4/4, a 
     SyncRig r; r.lp.setSync(true); r.lp.setTailMs(0); r.toPhase(0);
     r.lp.pressRec(0); r.feedSync(sine(240, 0.1f, 192000)); r.lp.pressRec(0); r.silenceSync(192000);
     CHECK(r.lp.loopLength() == 192000 && r.lp.bars() == 2);
-    r.lp.moveTrim(1, -1); r.silenceSync(192000); CHECK(r.lp.loopLength() == 96000 && r.lp.bars() == 1);   // a bar less
+    r.lp.moveTrim(1, -1); CHECK(r.lp.loopLength() == 192000);            // on MOD's grid: at the top, not at once
+    r.silenceSync(192000); CHECK(r.lp.loopLength() == 96000 && r.lp.bars() == 1);   // a bar less
     r.lp.moveTrim(1, 1); r.silenceSync(96000); CHECK(r.lp.loopLength() == 192000);   // back: its audio is still there
     const uint32_t s0 = r.lp.trim().start; r.lp.moveTrim(0, 500); r.silenceSync(192000);
     CHECK(r.lp.loopLength() == 192000 && r.lp.trim().start == s0 + 500);     // the window slid, whole bars kept
@@ -161,6 +182,20 @@ static void stoppedEndMovePlaysTheSeam() {
     for (uint32_t k = 300; k < 24000; ++k) after = std::max(after, std::fabs(o[48000 + k] - r.lp.trimRaw(t.start + k)));
     CHECK(before < 1e-5f && after < 1e-5f && r.lp.previewing());
 }
+// The Trim widget's playhead: the raw position heard, while the loop plays or a preview runs; none otherwise.
+static void playheadFollowsTheLoopAndThePreview() {
+    Rig r; r.lp.setTailMs(0); recordBase(r, 96000, 0.1f);                 // a 2 s loop, playing
+    const auto t = r.lp.trim();
+    r.silence(1000);
+    CHECK(r.lp.trimPlayhead() == t.start + r.lp.trackPosition(0));
+    r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
+    CHECK(r.lp.trimPlayhead() == UINT32_MAX);                             // stopped: none
+    r.lp.moveTrim(0, 0); r.silence(4800);
+    CHECK(r.lp.trimPlayhead() == t.start + 4800);                         // Start's preview, from the start
+    r.lp.moveTrim(1, 0); r.silence(4800);
+    CHECK(r.lp.trimPlayhead() == t.end - 48000 + 4800);                   // End's, from a second before the end
+    r.lp.clearTrack(0); CHECK(r.lp.trimPlayhead() == UINT32_MAX);         // closed
+}
 static void aPressEndsThePreviewFirst() {
     Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
     r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
@@ -226,10 +261,10 @@ static void reRecordingATrimmedTrackStaysInItsBuffer() {
 
 int main() {
     marginsKeepASecondEachSide(); untrimmedSoundsExactlyAsBefore(); postRollStopsAtMemoryFull();
-    startAndEndMoveTheLoop(); runningChangesWaitForThePassTop(); trimmedLoopPlaysTheRawWindow(); trimmedSeamIsClickFree();
+    startAndEndMoveTheLoop(); runningMovesPlayAtOnce(); startMovedPastThePlayheadFadesTheOldReadOut(); trimmedLoopPlaysTheRawWindow(); trimmedSeamIsClickFree();
     trimClampsAtTheRangesAndTheMinimum(); syncKeepsWholeBars(); trimClosesOnTheListedEventsOnly();
     aSavedPieceHoldsTheTrimmedLoop();
-    stoppedStartMovePlaysFromTheStart(); stoppedEndMovePlaysTheSeam(); aPressEndsThePreviewFirst();
+    stoppedStartMovePlaysFromTheStart(); stoppedEndMovePlaysTheSeam(); aPressEndsThePreviewFirst(); playheadFollowsTheLoopAndThePreview();
     importedFileBecomesATrimmableLoop(); canImportOnlyWhenEmptyOrAnUntouchedImport(); importRoundsToTheNearestBar();
     peaksFollowTheRawTake(); reRecordingATrimmedTrackStaysInItsBuffer();
     REPORT();

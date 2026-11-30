@@ -502,12 +502,12 @@ Without the widget everything still works, just without the screen. On stock MOD
 <tr><td class="ctl">Knob 2: Trim Start</td><td>Moves where the loop starts. Turn slowly for 1&nbsp;ms per click, faster for bigger jumps. The value shows how far from your first press (<code>-0.012 s</code>), or for a file, the time from its start.</td></tr>
 <tr><td class="ctl">Knob 3: Trim End</td><td>Moves where the loop ends, the same way.</td></tr>
 </table>
-<p>In Starless&rsquo; Display dialog, add the <b>Trim</b> widget (symbol <code>trim</code>) above these knobs. It shows the whole take or file, the loop brighter than the rest, a mark at each end, and below it the file name (or <code>TAKE</code>) and the loop&rsquo;s length.</p>
+<p>In Starless&rsquo; Display dialog, add the <b>Trim</b> widget (symbol <code>trim</code>) above these knobs. It shows the whole take or file, the loop brighter than the rest, a mark at each end, a moving line where it is playing (while the loop plays or a preview runs), and below it the file name (or <code>TAKE</code>) and the loop&rsquo;s length.</p>
 <h3>How it works</h3>
 <ul>
 <li><b>Only the first loop, while it is the only recording.</b> Trimming works from the moment the first loop closes (or a file loads) until you record anything else: an overdub, another track, a new part, a copy into another part, an undo, a clear. Then the loop&rsquo;s length is set for good. With After Rec on <i>Rec &gt; Dub</i>, the overdub that starts as the loop closes ends trimming at once, so only files can be trimmed.</li>
 <li><b>A second either side.</b> Mental Looper keeps the second before your first press and the second after your closing press, so the start can move earlier and the end later by up to a second.</li>
-<li><b>Playing:</b> a change takes effect at the top of the next pass, so you hear the new loop point on the next pass. <b>Stopped:</b> each turn plays a preview: Start plays from the start, End plays the last second and runs on into the start, so you hear the join. B, C or Stop/Play end the preview.</li>
+<li><b>Playing:</b> each turn is heard at once: Start plays the loop from its new start, End jumps to the last second, so you hear the join. With tempo sync on, a change waits for the top of the loop instead, so the loop stays on the bars. <b>Stopped:</b> each turn plays a preview the same way: Start from the start, End the last second running on into the start. B, C or Stop/Play end the preview.</li>
 <li><b>Tempo sync on:</b> the loop stays a whole number of bars. Trim End adds or removes a bar; Trim Start shifts the whole loop. A loaded file is rounded to the nearest bar.</li>
 <li>The join is blended with what came after the end, so it does not click. If you never touch these knobs, the loop sounds exactly as before.</li>
 </ul>

@@ -851,6 +851,12 @@ public:
     }
     int trimTrack() const { return trim_.open ? trim_.track : -1; }
     bool previewing() const { return pvLeft_ > 0; }    // a stopped trim's preview plays (the transport stays Stopped)
+    // The raw position heard (trim() lo..hi): the loop's while it runs, the preview's while stopped; UINT32_MAX: none.
+    uint32_t trimPlayhead() const {
+        if (!trim_.open) return UINT32_MAX;
+        if (pvLeft_) return appStart_ + pvPos_;
+        return tp_ == Transport::Stopped ? UINT32_MAX : appStart_ + trackPosition(trim_.track);
+    }
     // A file may load: nothing recorded, or only a loaded file still trimmable (it is replaced).
     bool canImport() const { return allEmpty() || (trim_.open && trim_.file); }
     // The raw take's level, n columns over lo..hi: the largest |sample| per column, 0..255. Returns trimRevision().
@@ -868,7 +874,8 @@ public:
     float trimRaw(uint32_t r) const { return r < rawW_ ? rawSrc().raw(pool_, r) : 0.0f; }   // the raw take at r
     // Moves Start (edge 0) or End (edge 1) by samples, clamped to what is kept (lo..hi) and to a loop of minLoop_ to
     // maxRec_. Sync = Bars with a grid: whole bars, at least one: End moves a bar per call (by the sign), Start slides
-    // the window. Running: it waits for the next pass top; stopped: at once. Nothing while the trim is closed.
+    // the window. Running: at once, played from where it is heard (see playTrim()), but on MOD's grid at the next pass
+    // top, so the loop stays on its bars; stopped: at once, with a preview. Nothing while the trim is closed.
     void moveTrim(int edge, int32_t samples) {
         if (!trim_.open) return;
         const int64_t hi = rawW_, minL = minLoop_, maxL = maxRec_, d = samples;
@@ -889,6 +896,7 @@ public:
         else e = std::max(s + minL, std::min(e + d, std::min(hi, s + maxL)));
         trim_.start = uint32_t(s); trim_.end = uint32_t(e);
         if (tp_ == Transport::Stopped) { applyTrim(false); startPreview(edge); }
+        else if (tp_ == Transport::Running && !gValid_) playTrim(edge);
         else trimPend_ = trim_.start != appStart_ || trim_.end != appEnd_;
     }
     uint32_t capacityBlocks() const { return pool_.reserved(); }
@@ -1820,6 +1828,15 @@ private:
         }
         for (uint32_t i = 0; i < f; ++i)
             if (float* x = b.rawAt(pool_, e - f + i)) *x = seam_[T + i] * float(f - i) / float(f);
+    }
+    // Running, after a move: the new window at once, Start's from the start, End's from a margin before the end (as the
+    // preview); the old read, where it was in the raw take, crossfades out.
+    void playTrim(int edge) {
+        const uint32_t heard = appStart_ + cur()[trim_.track].pos, len = trim_.end - trim_.start;
+        applyTrim(true);
+        Track& tr = cur()[trim_.track];
+        tr.xpos = heard - trim_.start;                   // a raw position before Start wraps: the origin maps it back
+        if (edge && len > margin_) tr.pos = pos_ = len - margin_;
     }
     // Stopped, after a move: Start plays from the start; End from a margin before the end, through the seam. One pass
     // from there, through the track's volume and on/off, with kFadeInMs fades in and out.
