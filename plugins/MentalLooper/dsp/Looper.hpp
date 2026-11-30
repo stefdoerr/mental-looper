@@ -246,6 +246,10 @@ public:
                 if (queued_ >= 0 || song_ || trimPend_) partEnd();   // a queued switch, the song, a trim (R2: tests only)
                 // Tails and fades done too. A queued restart then asks the grid at the next sample, its first.
                 if (tp_ == Transport::Stopping && lg_.ended() && !overlap()) { at_ = i + 1; park(); at_ = 0; }
+            } else if (pvLeft_) {                        // stopped: a trim's preview (see moveTrim)
+                const Track& tr = cur()[trim_.track];
+                const float v = preview();
+                yL += v * tr.panL; yR += v * tr.panR;
             }
             histUsed_[h] = used;
             outL[i] = softclip(kCentre * yL);
@@ -266,6 +270,7 @@ public:
     // newPart()): any press cancels it, and only that (stopped: the restart that would start it, with it).
     void pressRec(int t) {
         if (!valid(t)) return;
+        pvLeft_ = 0;                                     // any press ends a trim's preview first
         if (cancelNewPart()) return;
         if (pend_.kind && pend_.kind != Pending::Retrigger) {
             const bool same = pend_.t == t || pend_.kind == Pending::Restart;
@@ -393,6 +398,7 @@ public:
     void clearTrack(int t) {
         if (!valid(t)) return;
         if (t == trimTrack()) lockTrim();
+        pvLeft_ = 0;
         Track& tr = cur()[t];
         ++changes_;                                      // clearAll() counts here too
         if (armed_ == t) armed_ = -1;
@@ -425,6 +431,7 @@ public:
     // it: a waiting new part goes either way (see newPart()). Another part turns the song off (the song's own switches
     // don't come here).
     void setPart(int p) {
+        pvLeft_ = 0;
         if (!enabled_ || p < 0 || p >= kParts) return;
         newRec_ = startRec_ = -1;                        // stopped, a new part's start records nothing (it still comes)
         if (p == part_) { queued_ = -1; return; }
@@ -543,6 +550,7 @@ public:
     // Stopping: a pending End of loop or Fade stop is cancelled (the loops ramp back up; the song's Stop rewinds the
     // song: step 1 at the next part end, as the park would); otherwise the restart waits for the park.
     void restart() {
+        pvLeft_ = 0;
         if (tp_ == Transport::Stopping) {
             if (stopMode_ != StopMode::Instant && !lg_.ended()) {
                 tp_ = Transport::Running;
@@ -818,6 +826,7 @@ public:
         return TrimInfo{trim_.open, trim_.file, 0, rawW_, trim_.start, trim_.end, trim_.defStart, trim_.defEnd};
     }
     int trimTrack() const { return trim_.open ? trim_.track : -1; }
+    bool previewing() const { return pvLeft_ > 0; }    // a stopped trim's preview plays (the transport stays Stopped)
     float trimRaw(uint32_t r) const { return r < rawW_ ? rawSrc().raw(pool_, r) : 0.0f; }   // the raw take at r
     // Moves Start (edge 0) or End (edge 1) by samples, clamped to what is kept (lo..hi) and to a loop of minLoop_ to
     // maxRec_. Sync = Bars with a grid: whole bars, at least one: End moves a bar per call (by the sign), Start slides
@@ -841,7 +850,7 @@ public:
         } else if (edge == 0) s = std::max(std::max<int64_t>(0, e - maxL), std::min(s + d, e - minL));
         else e = std::max(s + minL, std::min(e + d, std::min(hi, s + maxL)));
         trim_.start = uint32_t(s); trim_.end = uint32_t(e);
-        if (tp_ == Transport::Stopped) applyTrim(false);
+        if (tp_ == Transport::Stopped) { applyTrim(false); startPreview(edge); }
         else trimPend_ = trim_.start != appStart_ || trim_.end != appEnd_;
     }
     uint32_t capacityBlocks() const { return pool_.reserved(); }
@@ -1012,6 +1021,7 @@ private:
     // top, step 1's part (switched to at once). A new part switched to while stopped (see newPart()): its track records
     // onto the loop from the start, back-dated by since as a press within the grace is (Auto Rec: armed).
     void start(uint32_t since) {
+        pvLeft_ = 0;
         if (song_) { step_ = -1; songNext(); }
         if (since) { advance(since); pos_ = (pos_ + since) % L_; }   // stopped: L_ is set
         tp_ = Transport::Running;
@@ -1764,6 +1774,23 @@ private:
         for (uint32_t i = 0; i < f; ++i)
             if (float* x = b.rawAt(pool_, e - f + i)) *x = seam_[T + i] * float(f - i) / float(f);
     }
+    // Stopped, after a move: Start plays from the start; End from a margin before the end, through the seam. One pass
+    // from there, through the track's volume and on/off, with kFadeInMs fades in and out.
+    void startPreview(int edge) {
+        const uint32_t len = trim_.end - trim_.start;
+        pvPos_ = edge && len > margin_ ? len - margin_ : 0;
+        pvLeft_ = len;
+        pvIn_ = 0;
+    }
+    float preview() {
+        const Track& tr = cur()[trim_.track];
+        const float in = pvIn_ < fadeIn_ ? float(pvIn_++) / float(fadeIn_) : 1.0f;
+        const float out = pvLeft_ < fadeIn_ ? float(pvLeft_) / float(fadeIn_) : 1.0f;
+        const float v = target(tr) * std::min(in, out) * tr.buf.get(pool_, pvPos_);
+        if (++pvPos_ == tr.len) pvPos_ = 0;
+        --pvLeft_;
+        return v;
+    }
     void restoreSeam() {
         TrackBuf& b = rawSrc();
         for (uint32_t i = 0; i < seamAn_; ++i) if (float* x = b.rawAt(pool_, seamA_ + i)) *x = seam_[i];
@@ -1799,7 +1826,7 @@ private:
         rawW_ = rawPost_ = 0;
         rawOn_ = false;
         trimPend_ = false;
-        seamAn_ = seamBn_ = 0;
+        seamAn_ = seamBn_ = pvLeft_ = 0;
         trim_ = Trim();
     }
 
@@ -1849,6 +1876,7 @@ private:
     Trim trim_;
     uint32_t appStart_ = 0, appEnd_ = 0;   // the window playing (trim_ holds the one set; running, it waits for the top)
     bool trimPend_ = false;
+    uint32_t pvPos_ = 0, pvLeft_ = 0, pvIn_ = 0;   // the stopped preview: its position, samples left, fade-in done
     float* seam_ = nullptr;             // the seam's regions as they were (seamCap_ samples, init)
     uint32_t seamCap_ = 0, seamA_ = 0, seamAn_ = 0, seamB_ = 0, seamBn_ = 0;
     double sr_ = 48000.0;

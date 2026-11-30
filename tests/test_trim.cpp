@@ -139,10 +139,43 @@ static void aSavedPieceHoldsTheTrimmedLoop() {
     r.lp.dropSnapshot();
 }
 
+// Task 3: the stopped preview. Raw positions outside the seam read the loop as it plays (trimRaw).
+static void stoppedStartMovePlaysFromTheStart() {
+    Rig r; r.lp.setTailMs(0); const auto base = recordBase(r, 24000, 0.1f);
+    r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
+    r.lp.moveTrim(0, 0);                                   // a zero move previews too
+    CHECK(r.lp.previewing() && r.lp.transport() == ouro::Transport::Stopped);
+    const auto o = r.capture(24000 + 2000);
+    CHECK(maxAbsDiff(slice(o, 200, 23000), slice(base, 200, 23000)) < 1e-5f);   // the loop from its start
+    CHECK(peak(slice(o, 24000 + 300, 26000)) < 1e-6f && !r.lp.previewing());     // one pass, then silence
+    CHECK(r.lp.transport() == ouro::Transport::Stopped);
+}
+static void stoppedEndMovePlaysTheSeam() {
+    Rig r; r.lp.setTailMs(0); recordBase(r, 96000, 0.1f);                // a 2 s loop
+    r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
+    r.lp.moveTrim(1, 0);
+    const auto t = r.lp.trim(); const uint32_t len = t.end - t.start;
+    const auto o = r.capture(48000 + 24000);
+    float before = 0.0f, after = 0.0f;                     // the last second before the end, then on into the start
+    for (uint32_t k = 300; k < 48000; ++k) before = std::max(before, std::fabs(o[k] - r.lp.trimRaw(t.start + len - 48000 + k)));
+    for (uint32_t k = 300; k < 24000; ++k) after = std::max(after, std::fabs(o[48000 + k] - r.lp.trimRaw(t.start + k)));
+    CHECK(before < 1e-5f && after < 1e-5f && r.lp.previewing());
+}
+static void aPressEndsThePreviewFirst() {
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
+    r.lp.moveTrim(0, 0); r.silence(4800); CHECK(r.lp.previewing());
+    r.lp.pressRec(0);                                      // stopped, B restarts (as today)
+    CHECK(!r.lp.previewing() && r.lp.transport() == ouro::Transport::Running);
+    r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
+    r.lp.moveTrim(1, 0); r.lp.clearTrack(0); CHECK(!r.lp.previewing());
+}
+
 int main() {
     marginsKeepASecondEachSide(); untrimmedSoundsExactlyAsBefore(); postRollStopsAtMemoryFull();
     startAndEndMoveTheLoop(); runningChangesWaitForThePassTop(); trimmedLoopPlaysTheRawWindow(); trimmedSeamIsClickFree();
     trimClampsAtTheRangesAndTheMinimum(); syncKeepsWholeBars(); trimClosesOnTheListedEventsOnly();
     aSavedPieceHoldsTheTrimmedLoop();
+    stoppedStartMovePlaysFromTheStart(); stoppedEndMovePlaysTheSeam(); aPressEndsThePreviewFirst();
     REPORT();
 }
