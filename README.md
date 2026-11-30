@@ -16,6 +16,7 @@ mono in and stereo out, plus a click output.
 - Overdub as much as you like and undo one layer at a time. The loop point is click-free.
 - Optional auto-record: arm a track and it starts on your first note.
 - Tracks can be longer than the first loop: keep playing past the end.
+- Trim the first loop by ear, up to a second either side, or start a session from a WAV file, all on the Dwarf.
 - Per-track volume, pan and on/off, in stereo. The Dwarf screen shows a progress bar, track states, layer counts,
   the song and the slots (Starless 19 or later).
 - A face on MOD's pedalboard that shows what the looper is doing: its eyes turn once per loop and its mouth screams while you record.

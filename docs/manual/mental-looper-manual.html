@@ -493,6 +493,27 @@ Without the widget everything still works, just without the screen. On stock MOD
 <tr><td class="ctl"><code>LOAD ERROR</code></td><td>The piece could not be read. <i>Stays.</i></td></tr>
 </table>
 
+<h2>Trimming the first loop, and starting from a file</h2>
+<p>Closed your first loop a little early or late? Move its start and end by ear until it loops cleanly, without recording it again. Or start a session from a loop you made at home: load a WAV file as the first loop and trim it the same way.</p>
+<h3>Controls</h3>
+<table>
+<tr><th style="width:23%">Page 2, knob subpage 2</th><th>What it does</th></tr>
+<tr><td class="ctl">Knob 1: File</td><td>Steps through the WAV files in your <code>Audio Loops</code> folder (upload them with MOD&rsquo;s file manager). Stop turning and, after half a second, the file loads as the first loop and plays.</td></tr>
+<tr><td class="ctl">Knob 2: Trim Start</td><td>Moves where the loop starts. Turn slowly for 1&nbsp;ms per click, faster for bigger jumps. The value shows how far from your first press (<code>-0.012 s</code>), or for a file, the time from its start.</td></tr>
+<tr><td class="ctl">Knob 3: Trim End</td><td>Moves where the loop ends, the same way.</td></tr>
+</table>
+<p>In Starless&rsquo; Display dialog, add the <b>Trim</b> widget (symbol <code>trim</code>) above these knobs. It shows the whole take or file, the loop brighter than the rest, a mark at each end, and below it the file name (or <code>TAKE</code>) and the loop&rsquo;s length.</p>
+<h3>How it works</h3>
+<ul>
+<li><b>Only the first loop, while it is the only recording.</b> Trimming works from the moment the first loop closes (or a file loads) until you record anything else: an overdub, another track, a new part, a copy into another part, an undo, a clear. Then the loop&rsquo;s length is set for good. With After Rec on <i>Rec &gt; Dub</i>, the overdub that starts as the loop closes ends trimming at once, so only files can be trimmed.</li>
+<li><b>A second either side.</b> Mental Looper keeps the second before your first press and the second after your closing press, so the start can move earlier and the end later by up to a second.</li>
+<li><b>Playing:</b> a change takes effect at the top of the next pass, so you hear the new loop point on the next pass. <b>Stopped:</b> each turn plays a preview: Start plays from the start, End plays the last second and runs on into the start, so you hear the join. B, C or Stop/Play end the preview.</li>
+<li><b>Tempo sync on:</b> the loop stays a whole number of bars. Trim End adds or removes a bar; Trim Start shifts the whole loop. A loaded file is rounded to the nearest bar.</li>
+<li>The join is blended with what came after the end, so it does not click. If you never touch these knobs, the loop sounds exactly as before.</li>
+</ul>
+<h3>Files</h3>
+<p>WAV files at 8, 16, 24 or 32 bit, or 32/64-bit float, at any sample rate, mono or stereo (stereo is mixed to mono). A file loads only into an empty session, or in place of a file you loaded and have not recorded over; otherwise the line shows <code>CLEAR FIRST</code>. Files longer than 5 minutes load their first 5. The line shows <code>LOADING 40%</code> while a file loads, and <code>NOT A WAV</code> or <code>LOAD ERROR</code> if it cannot be read.</p>
+
 <h2>Settings</h2>
 <table>
 <tr><th style="width:19%">Setting</th><th style="width:14%">Range</th><th style="width:10%">Default</th><th>What it does</th></tr>
