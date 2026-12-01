@@ -36,6 +36,7 @@ static const ouro::Looper& eng() { return plug().engine(); }
 
 // Process vec in 128-frame blocks into gOut. gOut is prefilled with a nonzero
 // sentinel so a run() that never writes its output fails the silence checks.
+static const float gZeros[128] = {};                       // the right input, unwired
 static std::vector<float> gOut, gRight, gClick;            // the loops' left and right outputs, the Click output
 static void run(PluginExporter& plugin, const std::vector<float>& vec)
 {
@@ -45,7 +46,7 @@ static void run(PluginExporter& plugin, const std::vector<float>& vec)
     for (size_t i = 0; i < vec.size(); i += 128)
     {
         const uint32_t len = static_cast<uint32_t>(std::min<size_t>(128, vec.size() - i));
-        const float* inputs[1]  = { vec.data() + i };
+        const float* inputs[2]  = { vec.data() + i, gZeros };
         float*       outputs[3] = { gOut.data() + i, gRight.data() + i, gClick.data() + i };
         plugin.run(inputs, outputs, len);
     }
@@ -169,11 +170,12 @@ static void layout()
 static void silentAndStereo()
 {
     fresh();
-    CHECK(DISTRHO_PLUGIN_NUM_INPUTS == 1 && DISTRHO_PLUGIN_NUM_OUTPUTS == 3);   // the loops (left, right), then the click
+    CHECK(DISTRHO_PLUGIN_NUM_INPUTS == 2 && DISTRHO_PLUGIN_NUM_OUTPUTS == 3);   // the loops (left, right), then the click
     CHECK(std::strcmp(P().getAudioPort(false, 2).symbol, "click_out") == 0 && P().getAudioPort(false, 2).groupId == kPortGroupNone);
     CHECK(std::strcmp(P().getAudioPort(false, 0).symbol, "audio_out_1") == 0 && P().getAudioPort(false, 0).groupId == kPortGroupStereo);
     CHECK(std::strcmp(P().getAudioPort(false, 1).symbol, "audio_out_2") == 0 && P().getAudioPort(false, 1).groupId == kPortGroupStereo);
-    CHECK(P().getAudioPort(true, 0).groupId == kPortGroupMono);
+    CHECK(std::strcmp(P().getAudioPort(true, 0).symbol, "audio_in_1") == 0 && P().getAudioPort(true, 0).groupId == kPortGroupStereo);
+    CHECK(std::strcmp(P().getAudioPort(true, 1).symbol, "audio_in_2") == 0 && P().getAudioPort(true, 1).groupId == kPortGroupStereo);
     P().activate();
     run(P(), sine(220, 0.1f, 4800));        // nothing recorded, Dry off -> silence
     CHECK(peak(gOut) == 0.0f && peak(gRight) == 0.0f && peak(gClick) == 0.0f);

@@ -169,9 +169,9 @@ static void offTrackStillRecords() {
 }
 static void disabledEngineOutputsDryOnly() {                        // init failed: the dry path only, actions ignored
     ouro::Looper lp; CHECK(!lp.init(1.0e12, 128));
-    float in[128], out[128], outR[128]; std::fill(in, in + 128, 0.3f);
-    lp.process(in, out, outR, 128); CHECK(peak(std::vector<float>(out, out + 128)) == 0.0f && peak(std::vector<float>(outR, outR + 128)) == 0.0f);
-    lp.setDryGain(1.0f); lp.snapGains(); lp.pressRec(0); lp.process(in, out, outR, 128);
+    float in[128], inR[128] = {}, out[128], outR[128]; std::fill(in, in + 128, 0.3f);
+    lp.process(in, inR, out, outR, 128); CHECK(peak(std::vector<float>(out, out + 128)) == 0.0f && peak(std::vector<float>(outR, outR + 128)) == 0.0f);
+    lp.setDryGain(1.0f); lp.snapGains(); lp.pressRec(0); lp.process(in, inR, out, outR, 128);
     for (int i = 0; i < 128; ++i) CHECK(out[i] == ouro::kCentre * in[i] && outR[i] == out[i]);   // dry: a centred source
     CHECK(lp.state(0) == ouro::TrackState::Empty);
 }

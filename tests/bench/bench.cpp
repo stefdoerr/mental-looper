@@ -25,7 +25,7 @@ int main() {
 #if SYNC
     lp.setSync(true);
 #endif
-    std::vector<float> in(B), out(B), outR(B);   // out: the left side
+    std::vector<float> in(B), inR(B, 0.0f), out(B), outR(B);   // out: the left side; inR: an unwired right input
     uint64_t n = 0;
     auto block = [&] {
         for (uint32_t i = 0; i < B; ++i) in[i] = 0.1f * std::sin(2.0 * M_PI * 220.0 * double(n + i) / sr);
@@ -33,7 +33,7 @@ int main() {
         const double ph = std::fmod(modPos, spb);
         lp.setGrid(true, true, spb, ph == 0.0 ? 0.0 : spb - ph);
 #endif
-        lp.process(in.data(), out.data(), outR.data(), B);
+        lp.process(in.data(), inR.data(), out.data(), outR.data(), B);
         n += B; modPos += B;
     };
     auto run = [&](double secs) { for (uint64_t k = 0, m = uint64_t(secs * sr / B); k < m; ++k) block(); };
@@ -64,7 +64,7 @@ int main() {
         uint64_t m = 0;
         auto blk = [&] {
             for (uint32_t i = 0; i < B; ++i) in[i] = 0.1f * std::sin(2.0 * M_PI * 220.0 * double(m + i) / sr);
-            sp.process(in.data(), out.data(), outR.data(), B); m += B;
+            sp.process(in.data(), inR.data(), out.data(), outR.data(), B); m += B;
         };
         auto go = [&](double secs) { for (uint64_t k = 0, c = uint64_t(secs * sr / B); k < c; ++k) blk(); };
         sp.pressRec(0); go(20.0); sp.pressRec(0); go(0.5);

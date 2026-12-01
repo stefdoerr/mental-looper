@@ -107,6 +107,9 @@ public:
                 if (!tr.buf.init(rawCap_)) return fail();
         if (!rawBuf_.init(rawCap_)) return fail();
         if (!(hist_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
+        if (!(histR_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
+        rightSeen_ = false;
+        dryR_.snap(0.0f);
         if (!(histUsed_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
         seamCap_ = msToSamples(500.0f, sr_) + fadeIn_ + 1;   // the Tail setting's longest blend, and the end's fade
         nPeaks_ = rawCap_ / kPeakChunk + 1;
@@ -157,15 +160,19 @@ public:
     }
 
     // The mix is in mono units (a centred track: 1 on both sides); kCentre, the constant-power law's centre, is its
-    // last gain before each side's soft clip. in may alias either output: each sample is read before it is written.
-    void process(const float* in, float* outL, float* outR, uint32_t n) {
+    // last gain before each side's soft clip. Either input may alias either output: each sample is read before it is
+    // written. inR is the right input: an unwired one is zeros, and everything then runs as with a mono input.
+    void process(const float* inL, const float* inR, float* outL, float* outR, uint32_t n) {
         const float dryTo = dryGain_;
         if (!enabled_) {
-            for (uint32_t i = 0; i < n; ++i) { const float o = kCentre * (dry_.next(dryTo, ramp_) * in[i]); outL[i] = o; outR[i] = o; }
+            for (uint32_t i = 0; i < n; ++i) {
+                const float x = inL[i], xr = inR[i], d = dry_.next(dryTo, ramp_);
+                outL[i] = kCentre * (d * x); outR[i] = kCentre * (d * dryRight(x, xr));
+            }
             return;
         }
         for (uint32_t i = 0; i < n; ++i) {
-            const float x = in[i];                       // read first: in and out may alias
+            const float x = inL[i], xr = inR[i];        // read first: inputs and outputs may alias
             if (pend_.kind) {                            // the waiting action acts on the line (no grid now: at once)
                 double ph;                               // Sync off: never waiting, so only this test per sample
                 at_ = i;
@@ -180,7 +187,7 @@ public:
                 }
                 at_ = 0;
             }
-            if (armed_ >= 0 && std::fabs(x) >= thr_) {   // the arm fires; x goes in below
+            if (armed_ >= 0 && std::max(std::fabs(x), std::fabs(xr)) >= thr_) {   // the arm fires (either side)
                 const int t = armed_;
                 armed_ = -1;
                 at_ = i; fireArm(t); at_ = 0;
@@ -219,8 +226,10 @@ public:
             }
             const uint32_t h = histW_;
             hist_[h] = x;
+            histR_[h] = xr;
             if (++histW_ == ringLen_) histW_ = 0;
-            float yL = dry_.next(dryTo, ramp_) * x, yR = yL, used = 0.0f;
+            const float d = dry_.next(dryTo, ramp_);
+            float yL = d * x, yR = d * dryRight(x, xr), used = 0.0f;
             if (recTrack_ >= 0) {                        // first recording, into an empty buffer (see startFirst)
                 // closeFirst() rewrites the last D. fadeInGain(rec_), over recFadeIn_ (0 after a lead-in). Refused
                 // (memory full), x is not recorded: the next sample closes the loop at rec_.
@@ -732,6 +741,7 @@ public:
     uint32_t recordedSamples() const { return recTrack_ >= 0 && rec_ > recD_ ? rec_ - recD_ : 0; }
     double sampleRate() const { return sr_; }
     bool enabled() const { return enabled_; }
+    bool rightInputSeen() const { return rightSeen_; }   // the right input has passed the floor since init()
 
     // Saved pieces. A save takes a snapshot here, and a worker thread writes it out while the audio thread plays on; a
     // load lends the worker the whole engine (no process() or control call meanwhile), which imports the piece.
@@ -1918,6 +1928,7 @@ private:
         for (Part& pt : parts_)                          // a buffer's table stays to its next init
             for (Track& tr : pt) { delete[] tr.layers; tr.layers = nullptr; }
         std::free(hist_); hist_ = nullptr;
+        std::free(histR_); histR_ = nullptr;
         std::free(histUsed_); histUsed_ = nullptr;
         std::free(seam_); seam_ = nullptr;
         std::free(peaks_); peaks_ = nullptr;
@@ -1942,6 +1953,7 @@ private:
     float songFadeMs_ = 3000.0f;
     BlockPool pool_;                 // the tracks' audio (Audio) and the overdub layer deltas for undo/redo (Undo)
     float* hist_ = nullptr;          // input history ring, for back-dating presses
+    float* histR_ = nullptr;         // the right input's, beside it
     float* histUsed_ = nullptr;      // per history input: the envelope share already written somewhere (splits)
     uint32_t histLen_ = 0, histW_ = 0;   // histLen_: the back-date limit (kHistoryMs); the ring is ringLen_ long
     uint32_t ringLen_ = 0, margin_ = 0, rawCap_ = 0;
@@ -1975,6 +1987,15 @@ private:
     int recTrack_ = -1;              // the track making the first recording (L unset), else -1
     float tailMs_ = 50.0f, trigMs_ = 3.0f, advMs_ = 0.0f, dryGain_ = 0.0f, snapWin_ = kSnapDefault;
     Ramp dry_;
+    // Dry's right side: the left input until the right input first passes the floor, then the right one (dryR_ glides
+    // 0 -> 1 over kRampMs). Sticky until init(): an unwired second input (zeros) keeps today's centred dry.
+    // ponytail: unplugging the second input mid-session leaves dry left-only until a reload; a hold timer if that bites
+    bool rightSeen_ = false;
+    Ramp dryR_;
+    float dryRight(float x, float xr) {
+        if (__builtin_expect(!rightSeen_, 1) && std::fabs(xr) > kSilenceFloor) rightSeen_ = true;
+        return x + dryR_.next(rightSeen_ ? 1.0f : 0.0f, ramp_) * (xr - x);
+    }
     LoopGain lg_;                    // multiplies the tracks' output only: the stop's fade-out, the restart's fade-in
     Transport tp_ = Transport::Running;
     StopMode stopMode_ = StopMode::Instant;

@@ -15,9 +15,13 @@ struct Rig {                                         // trigger latency forced t
         lp.init(sr, block, poolBytes);              // 0: the default pool
         lp.setTriggerLatencyMs(0.0f);
     }
-    void processBlock(const float* in, uint32_t n) { // one process() call; appends to left, right and out
+    void processBlock(const float* in, uint32_t n) { // one process() call, the right input unwired (zeros)
+        const std::vector<float> z(n, 0.0f);
+        processBlock2(in, z.data(), n);
+    }
+    void processBlock2(const float* inL, const float* inR, uint32_t n) {   // appends to left, right and out
         std::vector<float> l(n), r(n);
-        lp.process(in, l.data(), r.data(), n);
+        lp.process(inL, inR, l.data(), r.data(), n);
         left.insert(left.end(), l.begin(), l.end());
         right.insert(right.end(), r.begin(), r.end());
         for (float v : l) out.push_back(v / ouro::kCentre);
@@ -25,6 +29,10 @@ struct Rig {                                         // trigger latency forced t
     void feed(const std::vector<float>& in) {        // block-sized process() calls
         for (size_t i = 0; i < in.size(); i += block)
             processBlock(in.data() + i, uint32_t(std::min<size_t>(block, in.size() - i)));
+    }
+    void feed2(const std::vector<float>& l, const std::vector<float>& r) {   // both inputs, the same length
+        for (size_t i = 0; i < l.size(); i += block)
+            processBlock2(l.data() + i, r.data() + i, uint32_t(std::min<size_t>(block, l.size() - i)));
     }
     void silence(uint32_t n) { feed(std::vector<float>(n, 0.0f)); }
     std::vector<float> capture(uint32_t n) {         // feed n zeros, return those outputs
@@ -79,6 +87,14 @@ struct SyncRig : Rig {
             const uint32_t n = uint32_t(std::min<size_t>(block, in.size() - i));
             grid();
             processBlock(in.data() + i, n);
+            if (playing) phase = std::fmod(phase + n, spb);
+        }
+    }
+    void feedSync2(const std::vector<float>& l, const std::vector<float>& r) {
+        for (size_t i = 0; i < l.size(); i += block) {
+            const uint32_t n = uint32_t(std::min<size_t>(block, l.size() - i));
+            grid();
+            processBlock2(l.data() + i, r.data() + i, n);
             if (playing) phase = std::fmod(phase + n, spb);
         }
     }

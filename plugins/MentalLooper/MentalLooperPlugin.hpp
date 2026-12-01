@@ -1,6 +1,7 @@
 /*
  * Mental Looper — 4-track looper LV2 plugin for the MOD Dwarf.
- * Mono in / stereo out (each track panned), plus a click out. The plugin maps ports and footswitch gestures onto the
+ * Stereo in / stereo out (each track panned; a take is kept in stereo only when its right side had its own sound),
+ * plus a click out. The plugin maps ports and footswitch gestures onto the
  * engine (dsp/Looper.hpp); it makes no DSP decisions of its own.
  */
 #pragma once
@@ -261,7 +262,7 @@ protected:
             port.name = "Click"; port.symbol = "click_out"; port.groupId = kPortGroupNone;
             return;
         }
-        port.groupId = input ? kPortGroupMono : kPortGroupStereo;   // the loops: left, right
+        port.groupId = kPortGroupStereo;        // the inputs and the loops: left, right
         Plugin::initAudioPort(input, index, port);
     }
 
@@ -477,11 +478,11 @@ protected:
                 fTapPending = fCRestart = false; fHeld = on(kParamStopClear); fDone = true;
                 fBHeld = on(kParamRec); fBDone = true; fBTapPending = false;
                 fClickAt = -1.0;                // no new tick (a running one ends)
-                if (!fLent) fEngine.process(inputs[0], outputs[0], outputs[1], frames);   // the Instant stop ramps out
-                else for (uint32_t i = 0; i < frames; ++i)   // the input read first: it may share an output's buffer
+                if (!fLent) fEngine.process(inputs[0], inputs[1], outputs[0], outputs[1], frames);   // the Instant stop ramps out
+                else for (uint32_t i = 0; i < frames; ++i)   // the inputs read first: they may share an output's buffer
                 {
-                    const float y = ouro::kCentre * (fDryGain * inputs[0][i]);   // a centred source, as the engine's dry
-                    outputs[0][i] = y; outputs[1][i] = y;
+                    const float x = inputs[0][i], xr = fEngine.rightInputSeen() ? inputs[1][i] : x;   // as the engine's dry
+                    outputs[0][i] = ouro::kCentre * (fDryGain * x); outputs[1][i] = ouro::kCentre * (fDryGain * xr);
                 }
                 renderClick(outputs[2], frames);
                 fDrawAcc += frames;
@@ -919,7 +920,7 @@ protected:
         fFirst = false;
 
         if (fWasFirst) fEngine.snapGains();
-        fEngine.process(inputs[0], outputs[0], outputs[1], frames);
+        fEngine.process(inputs[0], inputs[1], outputs[0], outputs[1], frames);
         renderClick(outputs[2], frames);        // after the engine: an output may share the input's buffer
 
         // The engine moves Part (the song, Clear All) and Song (a hand on Part turns it off): the ports follow. Part

@@ -49,7 +49,7 @@
 // Feature flags. Adjust as your plugin grows.
 #define DISTRHO_PLUGIN_HAS_UI         0    // 0 = no native UI; modgui supplies the GUI on MOD
 #define DISTRHO_PLUGIN_IS_RT_SAFE     1    // 1 = no allocs / locks / I/O in run()
-#define DISTRHO_PLUGIN_NUM_INPUTS     1    // mono input bus
+#define DISTRHO_PLUGIN_NUM_INPUTS     2    // left and right inputs (an unwired right input: as mono)
 #define DISTRHO_PLUGIN_NUM_OUTPUTS    3    // the loops (left, right), then the click
 
 #define DISTRHO_PLUGIN_WANT_PROGRAMS                          0

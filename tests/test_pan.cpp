@@ -18,8 +18,9 @@ static void processInPlaceMatches() {                // Review Focus 1: the inpu
     Rig a, b; a.lp.setDryGain(0.5f); b.lp.setDryGain(0.5f); a.lp.snapGains(); b.lp.snapGains();
     recordBase(a, 24000, 0.1f); recordBase(b, 24000, 0.1f);
     std::vector<float> in = sine(330, 0.1f, 128), l(128), rr(128), buf = in, r2(128);
-    a.lp.process(in.data(), l.data(), rr.data(), 128);
-    b.lp.process(buf.data(), buf.data(), r2.data(), 128);    // left aliases the input
+    const std::vector<float> z(128, 0.0f);
+    a.lp.process(in.data(), z.data(), l.data(), rr.data(), 128);
+    b.lp.process(buf.data(), z.data(), buf.data(), r2.data(), 128);    // left aliases the input
     CHECK(maxAbsDiff(buf, l) == 0.0f && maxAbsDiff(r2, rr) == 0.0f);
 }
 
