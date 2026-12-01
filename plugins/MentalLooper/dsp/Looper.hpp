@@ -105,7 +105,7 @@ public:
         for (Part& pt : snap_)
             for (Track& tr : pt)
                 if (!tr.buf.init(rawCap_) || !tr.bufR.init(rawCap_)) return fail();
-        if (!rawBuf_.init(rawCap_)) return fail();
+        if (!rawBuf_.init(rawCap_) || !rawBufR_.init(rawCap_)) return fail();
         if (!(hist_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
         if (!(histR_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
         rightSeen_ = false;
@@ -115,6 +115,7 @@ public:
         nPeaks_ = rawCap_ / kPeakChunk + 1;
         if (!(peaks_ = static_cast<uint8_t*>(std::calloc(nPeaks_, 1)))) return fail();
         if (!(seam_ = static_cast<float*>(std::calloc(seamCap_, sizeof(float))))) return fail();
+        if (!(seamR_ = static_cast<float*>(std::calloc(seamCap_, sizeof(float))))) return fail();
         const uint64_t track = uint64_t(cap_) * sizeof(float), least = track + (uint64_t(16) << 20);
         uint64_t bytes = poolBytes ? poolBytes : kTracks * track + (uint64_t(kMaxBudgetMb) << 20);
         while (bytes > SIZE_MAX || !pool_.reserve(size_t(bytes))) {
@@ -239,7 +240,7 @@ public:
                     const float vr = seeIn(rt, nullptr, *s = x * used, xr * used);
                     if (rt.right) if (float* q = sample(rt, rt.bufR, rec_)) *q = vr;   // refused: FULL closes it next
                     ++rec_;
-                    rawPut(x);                           // the raw take: unfaded, in step with rec_
+                    rawPut(x, xr);                       // the raw take: unfaded, in step with rec_
                 }
             } else if (L_ && tp_ != Transport::Stopped) {   // stopped: only the dry path, nothing moves
                 Part& P = cur();                         // the current part's tracks (a switch below changes it)
@@ -834,7 +835,9 @@ public:
     // Worker thread, lent, after importBegin() and importTrack() into the current part's first track: the file (len
     // samples, at most maxTrackLength()) becomes the first loop with its trim open, stopped at its top (the plugin
     // starts it). With Sync = Bars and a tempo: the nearest whole number of bars, at least one; past the file, silence.
-    void importFileEnd(uint32_t len) {
+    // stereo false: the right side imported (if any) goes; the file plays as mono.
+    void importFileEnd(uint32_t len, bool stereo = false) {
+        if (!stereo) { cur()[0].bufR.clear(pool_); cur()[0].right = false; }
         uint32_t e = std::min(len, maxRec_);
         if (gValid_ && spb_ > 0.0) {
             const double bars = std::max(1.0, std::min(std::round(double(e) / spb_), std::floor(double(maxRec_) / spb_)));
@@ -1213,12 +1216,15 @@ private:
         // The raw take: up to a margin of history before index 0 (a lead-in included), then the back-dated start, raw.
         endRaw();
         rawOn_ = true;
-        const uint32_t take = back - lead, pre = std::min(margin_, ringLen_ - take);
-        for (uint32_t k = 0; k < pre + take; ++k) rawPut(hist_[(histW_ + ringLen_ - (pre + take) + k) % ringLen_]);
-        trim_.defStart = pre;
         trim_.track = t;
         Track& tr = cur()[t];
-        beginTake(tr, false);
+        beginTake(tr, false);                            // first: the raw take keeps a right side if the track does
+        const uint32_t take = back - lead, pre = std::min(margin_, ringLen_ - take);
+        for (uint32_t k = 0; k < pre + take; ++k) {
+            const uint32_t h = (histW_ + ringLen_ - (pre + take) + k) % ringLen_;
+            rawPut(hist_[h], histR_[h]);
+        }
+        trim_.defStart = pre;
         for (uint32_t i = 0; i < back; ++i) {
             const uint32_t k = (histW_ + ringLen_ - back + i) % ringLen_, at = i < lead ? cap_ - lead + i : i - lead;
             const float v = hist_[k] * fadeInGain(i), vr = seeIn(tr, nullptr, v, histR_[k] * fadeInGain(i));
@@ -1641,7 +1647,11 @@ private:
         }
         if (!drop && tr.wasMono && tr.right && tr.monoLayer >= 0 && tr.monoLayer < int32_t(tr.redoTop))
             tr.layers[tr.monoLayer].madeR = true;
-        if (drop && tr.right) { tr.bufR.clear(pool_); tr.right = false; }
+        if (drop && tr.right) {
+            tr.bufR.clear(pool_);                        // (once the trim swapped it in, the raw take's right side)
+            tr.right = false;
+            if (trimTrackIs(tr)) rawBufR_.clear(pool_);
+        }
     }
     void abortTake(Track& tr) {                          // a recording none of which was heard: every block goes back
         tr.buf.clear(pool_); tr.bufR.clear(pool_);
@@ -1965,11 +1975,15 @@ private:
     }
 
     // The raw take's next sample, written softly: a refused block stops the raw take for good (the trim yields).
-    void rawPut(float x) {
+    // The right input's goes beside it while the trim track keeps a right side (before that it was below the floor).
+    void rawPut(float x, float xr) {
         if (!rawOn_) return;
         if (float* s = rawW_ < rawCap_ ? rawSrc().rawAt(pool_, rawW_, true) : nullptr) {
             *s = x;
-            peak(rawW_, x);
+            float a = std::fabs(x);
+            if (cur()[trim_.track].right)
+                if (float* q = rawSrcR().rawAt(pool_, rawW_, true)) { *q = xr; a = std::max(a, std::fabs(xr)); }
+            peak(rawW_, a);
             if (++rawW_ % kPeakChunk == 0) ++trimRev_;
         }
         else rawOn_ = false;
@@ -1977,6 +1991,8 @@ private:
     // The raw take: the side buffer until the first trim, then the track's own (its blocks are the loop from then on).
     TrackBuf& rawSrc() { return trim_.swapped ? cur()[trim_.track].buf : rawBuf_; }
     const TrackBuf& rawSrc() const { return trim_.swapped ? cur()[trim_.track].buf : rawBuf_; }
+    TrackBuf& rawSrcR() { return trim_.swapped ? cur()[trim_.track].bufR : rawBufR_; }
+    bool trimTrackIs(const Track& tr) const { return trim_.track >= 0 && &tr == &cur()[trim_.track]; }
     // The window the trim set becomes the loop: the raw take (swapped in the first time) from Start, End - Start long,
     // with a seam crossfaded from the audio past End. Running (at the top): a fade-in from what would have followed
     // the old End, so the change itself does not click.
@@ -1988,9 +2004,13 @@ private:
             rawBuf_.clear(pool_);
             rawBuf_.setOrigin(0);
             tr.buf.retag(pool_, BlockPool::Kind::Audio);
+            if (tr.right) { tr.bufR.swapWith(rawBufR_); tr.bufR.retag(pool_, BlockPool::Kind::Audio); }
+            rawBufR_.clear(pool_);
+            rawBufR_.setOrigin(0);
             trim_.swapped = true;
         } else restoreSeam();
         tr.buf.setOrigin(trim_.start);
+        tr.bufR.setOrigin(trim_.start);
         writeSeam();
         tr.len = len; tr.pos = tr.phase = tr.tailAt = tr.tailEnd = 0;
         L_ = len; pos_ = 0;
@@ -2004,21 +2024,25 @@ private:
     // silence and the last fadeIn_ before End fade out. Both regions are
     // kept aside first, so the next trim starts from the raw take again.
     void writeSeam() {
-        TrackBuf& b = rawSrc();
         const uint32_t s = trim_.start, e = trim_.end, len = e - s, post = rawW_ > e ? rawW_ - e : 0;
         // No longer than the audio kept past End (a file's own end: only the fades, so its first hit keeps its attack)
         const uint32_t want = std::min(std::max(msToSamples(tailMs_, sr_), fadeIn_), post);
         const uint32_t T = std::min(std::min(std::max(want, fadeIn_), len / 2), seamCap_ - fadeIn_);
         const uint32_t f = post < T ? std::min(fadeIn_, len / 2) : 0;
         seamA_ = s; seamAn_ = T; seamB_ = e - f; seamBn_ = f;
-        for (uint32_t i = 0; i < T; ++i) seam_[i] = b.raw(pool_, s + i);
-        for (uint32_t i = 0; i < f; ++i) seam_[T + i] = b.raw(pool_, e - f + i);
+        writeSeam(rawSrc(), seam_, post);
+        if (cur()[trim_.track].right) writeSeam(rawSrcR(), seamR_, post);
+    }
+    void writeSeam(TrackBuf& b, float* seam, uint32_t post) {   // one side: [seamA_, +T) blends in, [seamB_, +f) fades
+        const uint32_t s = seamA_, e = trim_.end, T = seamAn_, f = seamBn_;
+        for (uint32_t i = 0; i < T; ++i) seam[i] = b.raw(pool_, s + i);
+        for (uint32_t i = 0; i < f; ++i) seam[T + i] = b.raw(pool_, e - f + i);
         for (uint32_t i = 0; i < T; ++i) {
             const float g = float(i) / float(T), c = i < post ? b.raw(pool_, e + i) : 0.0f;
-            if (float* x = b.rawAt(pool_, s + i)) *x = seam_[i] * g + c * (1.0f - g);
+            if (float* x = b.rawAt(pool_, s + i)) *x = seam[i] * g + c * (1.0f - g);
         }
         for (uint32_t i = 0; i < f; ++i)
-            if (float* x = b.rawAt(pool_, e - f + i)) *x = seam_[T + i] * float(f - i) / float(f);
+            if (float* x = b.rawAt(pool_, e - f + i)) *x = seam[T + i] * float(f - i) / float(f);
     }
     // Running, after a move: the new window at once, Start's from the start, End's from a margin before the end (as the
     // preview); the old read, where it was in the raw take, crossfades out.
@@ -2048,19 +2072,24 @@ private:
         return v;
     }
     void restoreSeam() {
-        TrackBuf& b = rawSrc();
-        for (uint32_t i = 0; i < seamAn_; ++i) if (float* x = b.rawAt(pool_, seamA_ + i)) *x = seam_[i];
-        for (uint32_t i = 0; i < seamBn_; ++i) if (float* x = b.rawAt(pool_, seamB_ + i)) *x = seam_[seamAn_ + i];
+        restoreSeam(rawSrc(), seam_);
+        if (cur()[trim_.track].right) restoreSeam(rawSrcR(), seamR_);
         seamAn_ = seamBn_ = 0;
+    }
+    void restoreSeam(TrackBuf& b, const float* seam) {
+        for (uint32_t i = 0; i < seamAn_; ++i) if (float* x = b.rawAt(pool_, seamA_ + i)) *x = seam[i];
+        for (uint32_t i = 0; i < seamBn_; ++i) if (float* x = b.rawAt(pool_, seamB_ + i)) *x = seam[seamAn_ + i];
     }
     // The trim closes for good: what lies outside the loop goes (a change still waiting for the top with it).
     void lockTrim() {
         if (!trim_.open) return;
         if (trim_.swapped) {
             Track& tr = cur()[trim_.track];
-            tr.buf.zeroFrom(pool_, tr.len);                                  // past the loop
-            tr.buf.zero(pool_, 0u - tr.buf.origin(), 0u);                   // before it (raw 0 to the origin)
-            tr.buf.retag(pool_, BlockPool::Kind::Audio);                    // a post-roll block written since
+            sides(tr, [&](TrackBuf& b) {
+                b.zeroFrom(pool_, tr.len);                                  // past the loop
+                b.zero(pool_, 0u - b.origin(), 0u);                         // before it (raw 0 to the origin)
+                b.retag(pool_, BlockPool::Kind::Audio);                     // a post-roll block written since
+            });
         }
         endRaw();
     }
@@ -2072,7 +2101,10 @@ private:
     // The block's inputs from rawPostFrom_ on go to the raw take (unheard), from the history ring: in may alias out.
     void postRoll(uint32_t n) {
         const uint32_t k = std::min(n - std::min(rawPostFrom_, n), rawPost_);
-        for (uint32_t i = 0; i < k; ++i) rawPut(hist_[(histW_ + ringLen_ - (n - rawPostFrom_) + i) % ringLen_]);
+        for (uint32_t i = 0; i < k; ++i) {
+            const uint32_t h = (histW_ + ringLen_ - (n - rawPostFrom_) + i) % ringLen_;
+            rawPut(hist_[h], histR_[h]);
+        }
         rawPost_ = rawOn_ ? rawPost_ - k : 0;
         rawPostFrom_ = 0;
     }
@@ -2085,6 +2117,8 @@ private:
     void endRaw() {                                      // no raw take, no trim
         rawBuf_.clear(pool_);
         rawBuf_.setOrigin(0);
+        rawBufR_.clear(pool_);
+        rawBufR_.setOrigin(0);
         rawW_ = rawPost_ = 0;
         rawOn_ = false;
         trimPend_ = false;
@@ -2104,6 +2138,7 @@ private:
         std::free(histR_); histR_ = nullptr;
         std::free(histUsed_); histUsed_ = nullptr;
         std::free(seam_); seam_ = nullptr;
+        std::free(seamR_); seamR_ = nullptr;
         std::free(peaks_); peaks_ = nullptr;
         pool_.reserve(0);                                // frees the pool, reserves nothing
         enabled_ = false;
@@ -2133,6 +2168,7 @@ private:
     // The first loop's raw take (the trim): the input before its first press, the take and after its close, unprocessed,
     // in raw positions from 0. Until a trim the track plays its own processed buffer, as without a trim.
     TrackBuf rawBuf_;
+    TrackBuf rawBufR_;                  // its right side: the raw right input, while the trim track keeps a right side
     uint32_t rawW_ = 0, rawPost_ = 0;   // the next raw position; post-roll samples still to write after the close
     uint32_t rawPostFrom_ = 0;          // the post-roll's first sample in the block the close came in (else 0)
     bool rawOn_ = false;                // raw writes go on (a refused block ends them)
@@ -2150,6 +2186,7 @@ private:
     uint8_t* peaks_ = nullptr;
     uint32_t nPeaks_ = 0, trimRev_ = 0;
     float* seam_ = nullptr;             // the seam's regions as they were (seamCap_ samples, init)
+    float* seamR_ = nullptr;            // the right side's
     uint32_t seamCap_ = 0, seamA_ = 0, seamAn_ = 0, seamB_ = 0, seamBn_ = 0;
     double sr_ = 48000.0;
     uint32_t cap_ = 0;               // samples per track buffer: maxRec_ plus 1 s of slack (the lead-in aside)

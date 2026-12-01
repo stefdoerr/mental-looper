@@ -222,6 +222,41 @@ static void switchClosingAStereoOverdubKeepsStereo() { // Review Focus 3
     r.lp.setPart(0); r.silence(24000 + 2000); CHECK(r.lp.isStereo(0));
 }
 
+// Task 5: the trim's raw take and imported files keep their right side.
+static void stereoFirstLoopTrimsBothSides() {
+    Rig r; r.lp.setTailMs(0); const auto l = sine(220, 0.1f, 48000), rr = sine(330, 0.1f, 48000);
+    r.lp.pressRec(0); r.feed2(l, rr); r.lp.pressRec(0); r.silence(2000);
+    r.lp.stop(ouro::StopMode::Instant); r.silence(2000);
+    r.lp.moveTrim(0, 4800); r.silence(48000);           // rested: applied, preview played
+    r.lp.restart(); r.silence(1000);
+    const auto lr = r.loopImageLR();                     // loop index k = recorded sample 4800 + k
+    CHECK(r.lp.isStereo(0) && lr.first.size() == 43200);
+    for (uint32_t k = 2400; k < 40000; k += 7) CHECK(std::fabs(lr.second[k] - ouro::kCentre * rr[4800 + k]) < 1e-5f);
+}
+static void monoFirstLoopTrimsMono() {
+    Rig r; r.lp.setTailMs(0); const auto l = sine(220, 0.1f, 48000);
+    r.lp.pressRec(0); r.feed2(l, std::vector<float>(48000, 0.0f)); r.lp.pressRec(0); r.silence(2000);
+    r.lp.stop(ouro::StopMode::Instant); r.silence(2000); r.lp.moveTrim(0, 4800); r.silence(48000);
+    r.lp.restart(); r.silence(1000);
+    const auto lr = r.loopImageLR(); CHECK(!r.lp.isStereo(0) && lr.first == lr.second);
+}
+static void stereoFileImports() {
+    Rig a, b; const auto l = sine(220, 0.1f, 24000), rr = sine(330, 0.1f, 24000);
+    for (Rig* r : {&a, &b}) { r->lp.importBegin(); r->lp.importTrack(r->lp.part(), 0, 0, l.data(), 24000);
+                              r->lp.importTrack(r->lp.part(), 0, 0, rr.data(), 24000, 1); }
+    a.lp.importFileEnd(24000, true); b.lp.importFileEnd(24000, false);
+    CHECK(a.lp.isStereo(0) && !b.lp.isStereo(0) && 2 * b.lp.blocksUsed() == a.lp.blocksUsed());
+    a.lp.restart(); a.silence(1000);
+    const auto lr = a.loopImageLR();
+    for (uint32_t i = 2000; i < 22000; i += 7) CHECK(std::fabs(lr.second[i] - ouro::kCentre * rr[i]) < 1e-5f);
+}
+static void rightOnlyBurstShowsInTheWaveform() {
+    Rig r; r.lp.setTailMs(0); std::vector<float> l(24000, 0.0f), rr(24000, 0.0f); for (int k = 12000; k < 12100; ++k) rr[k] = 0.5f;
+    l[100] = 0.01f;                                      // something on the left, so the loop is not silent
+    r.lp.pressRec(0); r.feed2(l, rr); r.lp.pressRec(0);
+    uint8_t cols[64]; r.lp.trimPeaks(cols, 64); CHECK(*std::max_element(cols, cols + 64) >= 127);
+}
+
 int main() {
     unwiredRightKeepsDryCentred();
     dryGoesStereoOnceTheRightSounds();
@@ -249,5 +284,9 @@ int main() {
     runningRightDeltaDoesNotCountTowardTheBudget();
     fullPoolDuringAStereoOverdubCloses();
     switchClosingAStereoOverdubKeepsStereo();
+    stereoFirstLoopTrimsBothSides();
+    monoFirstLoopTrimsMono();
+    stereoFileImports();
+    rightOnlyBurstShowsInTheWaveform();
     REPORT();
 }
