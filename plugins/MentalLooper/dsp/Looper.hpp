@@ -233,8 +233,11 @@ public:
             if (recTrack_ >= 0) {                        // first recording, into an empty buffer (see startFirst)
                 // closeFirst() rewrites the last D. fadeInGain(rec_), over recFadeIn_ (0 after a lead-in). Refused
                 // (memory full), x is not recorded: the next sample closes the loop at rec_.
-                if (float* s = sample(cur()[recTrack_], rec_)) {
-                    *s = x * (used = rec_ < recFadeIn_ ? float(rec_) / float(fadeIn_) : 1.0f);
+                Track& rt = cur()[recTrack_];
+                if (float* s = sample(rt, rec_)) {
+                    used = rec_ < recFadeIn_ ? float(rec_) / float(fadeIn_) : 1.0f;
+                    const float vr = seeIn(rt, nullptr, *s = x * used, xr * used);
+                    if (rt.right) if (float* q = sample(rt, rt.bufR, rec_)) *q = vr;   // refused: FULL closes it next
                     ++rec_;
                     rawPut(x);                           // the raw take: unfaded, in step with rec_
                 }
@@ -248,12 +251,12 @@ public:
                     wetR += vr * tr.pr.next(tr.panR, ramp_);
                 }
                 if (xf_) crossfade(wetL, wetR);          // a retrigger's 3 ms; else only this test
-                if (out_ >= 0) finishOut(x, used, wetL, wetR);   // a switch's outgoing part; else only this test
+                if (out_ >= 0) finishOut(x, xr, used, wetL, wetR);   // a switch's outgoing part; else only this test
                 const float g = lg_.next();
                 yL += g * wetL; yR += g * wetR;
                 OURO_UNROLL for (Track& tr : P)          // tails and fades first: the one track
-                    if (tr.tailEnd || tr.fade.left) used += writeOut(tr, x);
-                OURO_UNROLL for (Track& tr : P) if (writing(tr)) used += writeIn(tr, x, used);   // recording: the rest
+                    if (tr.tailEnd || tr.fade.left) used += writeOut(tr, x, xr);
+                OURO_UNROLL for (Track& tr : P) if (writing(tr)) used += writeIn(tr, x, xr, used);   // recording: the rest
                 if (++pos_ == L_) pos_ = 0;
                 OURO_UNROLL for (Track& tr : P) if (tr.len && ++tr.pos == tr.len) tr.pos = 0;   // all playheads in step
                 if (queued_ >= 0 || song_ || trimPend_) partEnd();   // a queued switch, the song, a trim (R2: tests only)
@@ -322,7 +325,7 @@ public:
         Track& tr = cur()[t];
         if (tr.state == TrackState::Recording) {         // abort: the track is empty again. None of the take was heard
             tr.state = TrackState::Empty;                // (a recording onto the loop plays ahead of its writer): its
-            tr.buf.clear(pool_);                         // blocks go back now
+            abortTake(tr);                               // blocks go back now
             if (recTrack_ == t) noFirstLoop();
             ++changes_;
             return;
@@ -419,7 +422,7 @@ public:
         if (armed_ == t) armed_ = -1;
         if (pend_.t == t) cancelWaiting();
         dropLayers(tr);                                  // an op still reading a layer keeps it: the ramp-out is smooth
-        if (tr.state == TrackState::Recording) tr.buf.clear(pool_);   // a take none of which was heard (see undo())
+        if (tr.state == TrackState::Recording) abortTake(tr);   // a take none of which was heard (see undo())
         tr.state = TrackState::Empty;
         if (recTrack_ == t) noFirstLoop();
     }
@@ -614,7 +617,9 @@ public:
     void toggleOn(int t) { if (inRange(t)) { cur()[t].on = !cur()[t].on; ++changes_; } }
     bool isOn(int t) const { return inRange(t) && cur()[t].on; }
     // The track keeps a right side of its own (a stereo take, or a stereo piece or file); else its audio plays on both.
-    bool isStereo(int t) const { return valid(t) && cur()[t].state != TrackState::Empty && cur()[t].right; }
+    bool isStereo(int t) const {
+        return valid(t) && cur()[t].state != TrackState::Empty && cur()[t].right && !cur()[t].deciding;
+    }
     void setVolumeDb(int t, float db) {
         if (!inRange(t)) return;
         db = std::max(-60.0f, std::min(db, 6.0f));                // NaN -> -60, +inf -> +6
@@ -964,6 +969,9 @@ private:
         TrackBuf buf;                    // the base, plus every layer still in the undo stack
         TrackBuf bufR;                   // the right side, while right: laid out as buf (same cycle, origin, ops)
         bool right = false;              // bufR is the track's right side; else buf plays on both sides
+        // The take under way (from its start to its last write, see beginTake()): its right input silent so far (sil),
+        // the same as the left so far (same); right was off when it began (wasMono).
+        bool deciding = false, sil = true, same = true, wasMono = false;
         Layer* layers = nullptr;         // [0, undoTop) undo stack, [undoTop, redoTop) redo stack, top at undoTop
         uint32_t undoTop = 0, redoTop = 0;
         uint32_t baked = 0;              // dubs left in buf without a layer (evicted, or not stored): layerCount() keeps them
@@ -1199,9 +1207,13 @@ private:
         for (uint32_t k = 0; k < pre + take; ++k) rawPut(hist_[(histW_ + ringLen_ - (pre + take) + k) % ringLen_]);
         trim_.defStart = pre;
         trim_.track = t;
+        Track& tr = cur()[t];
+        beginTake(tr, false);
         for (uint32_t i = 0; i < back; ++i) {
-            const float v = hist_[(histW_ + ringLen_ - back + i) % ringLen_] * fadeInGain(i);
-            if (float* s = sample(cur()[t], i < lead ? cap_ - lead + i : i - lead)) *s = v;
+            const uint32_t k = (histW_ + ringLen_ - back + i) % ringLen_, at = i < lead ? cap_ - lead + i : i - lead;
+            const float v = hist_[k] * fadeInGain(i), vr = seeIn(tr, nullptr, v, histR_[k] * fadeInGain(i));
+            if (float* s = sample(tr, at)) *s = v;
+            if (tr.right) if (float* s = sample(tr, tr.bufR, at)) *s = vr;
         }
         rec_ = back - lead;
         recLead_ = lead;
@@ -1263,9 +1275,11 @@ private:
         const uint32_t from = len - std::min(b, len);   // the lead-in covers [from, len): all of it if b > len
         if (n >= from) tr.gain.snap(0.0f);              // the playhead lands on recorded audio, mid-wave: ramp in (R7)
         if (n > len + a) addFold(tr, 0, n - a - len);   // [len, n - a) onto [0, n - a - len); its end frees them (endOp)
-        for (uint32_t i = 0; i < b; ++i)                // index i - b
-            if (float* s = sample(tr, (i + len - b % len) % len)) *s += tr.buf.get(pool_, cap_ - b + i);
-        if (n <= len + a) tr.buf.zeroFrom(pool_, len);   // past len nothing is read again: its blocks go back
+        sides(tr, [&](TrackBuf& bf) {
+            for (uint32_t i = 0; i < b; ++i)            // index i - b
+                if (float* s = sample(tr, bf, (i + len - b % len) % len)) *s += bf.get(pool_, cap_ - b + i);
+            if (n <= len + a) bf.zeroFrom(pool_, len);   // past len nothing is read again: its blocks go back
+        });
     }
 
     // Without a grid the close is back-dated by the trigger latency: L = r - recD_. With one it lands on the last line
@@ -1295,13 +1309,15 @@ private:
         recTrack_ = -1;
         if (L < minLoop_) {                              // an accidental double press
             tr.state = TrackState::Empty;
-            tr.buf.clear(pool_);
+            abortTake(tr);
             noFirstLoop();
             return false;
         }
         const uint32_t D = rec_ > L ? rec_ - L : 0, T = std::min(std::max(msToSamples(tailMs_, sr_), fadeIn_), L / 2);
-        for (uint32_t i = 0; i < std::min(D, T); ++i)                 // fold the tail recorded so far (tail 0: 3 ms)
-            if (float* s = sample(tr, i)) *s += tr.buf.get(pool_, L + i) * float(T - i) / float(T);
+        sides(tr, [&](TrackBuf& bf) {                                 // fold the tail recorded so far (tail 0: 3 ms)
+            for (uint32_t i = 0; i < std::min(D, T); ++i)
+                if (float* s = sample(tr, bf, i)) *s += bf.get(pool_, L + i) * float(T - i) / float(T);
+        });
         const uint32_t n = std::min(D, histLen_);                     // the share the last n inputs went to the base
         for (uint32_t i = 0; i < n; ++i) {
             const uint32_t k = D - n + i;
@@ -1312,13 +1328,15 @@ private:
         if (rec_ < L) {                                 // rounded up: fade out, shares too; the rest was never written
             for (uint32_t i = 0; i < std::min(fadeIn_, rec_); ++i) {
                 const float g = float(i) / float(fadeIn_);
-                if (float* s = sample(tr, rec_ - 1 - i)) *s *= g;
+                sides(tr, [&](TrackBuf& bf) { if (float* s = sample(tr, bf, rec_ - 1 - i)) *s *= g; });
                 histUsed_[(histW_ + ringLen_ - 1 - i) % ringLen_] *= g;   // fadeIn_ <= histLen_
             }
         }
-        for (uint32_t i = 0; i < lead; ++i)                           // just before the top
-            if (float* s = sample(tr, L - lead + i)) *s += tr.buf.get(pool_, cap_ - lead + i);
-        tr.buf.zeroFrom(pool_, L);                                    // the tail and lead-in are in: past L is dead
+        sides(tr, [&](TrackBuf& bf) {
+            for (uint32_t i = 0; i < lead; ++i)                       // just before the top
+                if (float* s = sample(tr, bf, L - lead + i)) *s += bf.get(pool_, cap_ - lead + i);
+            bf.zeroFrom(pool_, L);                                    // the tail and lead-in are in: past L is dead
+        });
         L_ = L;
         bars_ = bars;
         // D mod L (D can exceed L), or r if rounded up. After a tempo change during the recording D is not the
@@ -1343,6 +1361,7 @@ private:
         // Playback starts D past the recording's own fade-in: the loops fade in over the part it skips, the restart's
         // kFadeInMs once D reaches it (R10). D = 0 skips nothing.
         if (D) { lg_.v = 0.0f; lg_.start(true, 0, std::min(D, fadeIn_)); }
+        maybeSettle(tr);                                              // no tail left to write: decided now
         // Rec->Dub: back-dated over the inputs whose share histUsed_ now holds, D (rounded up: the fade-out's length).
         // Within the history it takes exactly the rest (the tail input splits g / 1-g); past it, it fades in (trim).
         const uint32_t b = rec_ < L ? std::min(fadeIn_, rec_) : D;
@@ -1373,6 +1392,7 @@ private:
         } else {
             clearRedo(tr);
         }
+        beginTake(tr, !base);
         const uint32_t len = tr.len, p = tr.pos;
         Writer& dub = tr.dub;
         dub = Writer{};
@@ -1396,7 +1416,7 @@ private:
             const uint32_t k = (histW_ + ringLen_ - D + i) % ringLen_;
             const float rest = std::max(0.0f, 1.0f - histUsed_[k]);
             const float e = cont ? rest : split ? std::min(fadeInGain(i), rest) : fadeInGain(i);
-            write(tr, dub, hist_[k] * e);
+            write(tr, dub, hist_[k] * e, histR_[k] * e);
             dub.env = e;
             histUsed_[k] += e;
         }
@@ -1404,7 +1424,8 @@ private:
 
     // Punch-out (a layer, then a 5 ms fade that is not back-dated), or cancel/silent (subtracted, no layer).
     // A recording onto the loop (no delta) just gets the fade: it is the base.
-    void endDub(Track& tr, bool cancel) {
+    void endDub(Track& tr, bool cancel) { punchOut(tr, cancel); maybeSettle(tr); }
+    void punchOut(Track& tr, bool cancel) {
         ++changes_;
         Writer& dub = tr.dub;
         tr.state = TrackState::Playing;
@@ -1451,7 +1472,7 @@ private:
     // Per sample while a switch's outgoing part finishes (see switchPart()): it ramps out, its pending ops and punch-out
     // fades go on (their share of the input counts in used: a copy's echo does not), its playheads move on. Once none of
     // its tracks sounds or writes, it freezes.
-    void finishOut(float x, float& used, float& wetL, float& wetR) {   // adds to wetL, wetR, each track on its side
+    void finishOut(float x, float xr, float& used, float& wetL, float& wetR) {   // adds to wetL, wetR, each track on its side
         bool busy = false;
         for (Track& tr : parts_[out_]) {
             float adjR = 0.0f;
@@ -1462,7 +1483,7 @@ private:
                 const float vr = tr.right ? g * (tr.bufR.get(pool_, tr.pos) + adjR) : v;
                 wetL += v * tr.pl.v; wetR += vr * tr.pr.v;
             }
-            used += writeOut(tr, x);
+            used += writeOut(tr, x, xr);
             if (tr.len && ++tr.pos == tr.len) tr.pos = 0;
             busy = busy || g != 0.0f || tr.fade.left || tr.tailEnd;
         }
@@ -1496,35 +1517,44 @@ private:
     }
 
     // The outgoing shares of the input: the first recording's tail and the punch-out fade; returns their sum.
-    [[gnu::noinline]] float writeOut(Track& tr, float x) {
+    // The take's last writes: once they end, it is decided (maybeSettle).
+    [[gnu::noinline]] float writeOut(Track& tr, float x, float xr) {
         float used = 0.0f;
         if (tr.tailEnd) {                                // tail of the first recording, g: 1 -> 0 over T = tailEnd
-            if (float* s = sample(tr, tr.tailAt)) *s += x * float(tr.tailEnd - tr.tailAt) / float(tr.tailEnd);
-            used += float(tr.tailEnd - tr.tailAt) / float(tr.tailEnd);
+            const float g = float(tr.tailEnd - tr.tailAt) / float(tr.tailEnd), v = x * g, vr = seeIn(tr, nullptr, v, xr * g);
+            if (float* s = sample(tr, tr.tailAt)) *s += v;
+            if (tr.right) if (float* s = sample(tr, tr.bufR, tr.tailAt)) *s += vr;
+            used += g;
             if (++tr.tailAt == tr.tailEnd) tr.tailEnd = 0;
         }
         if (tr.fade.left) {                              // punch-out fade: env -> 0
             const float e = tr.fade.env * float(tr.fade.left) / float(fadeOut_);
-            write(tr, tr.fade, x * e);
+            write(tr, tr.fade, x * e, xr * e);
             if (!tr.fade.echo) used += e;                // a copy's echo: the outgoing track's fade counts it
             --tr.fade.left;
         }
+        maybeSettle(tr);
         return used;
     }
 
     // The recording or overdub takes what the others left (used): all of it (cont), else its fade-in capped by it.
-    float writeIn(Track& tr, float x, float used) {
+    float writeIn(Track& tr, float x, float xr, float used) {
         const float rest = std::max(0.0f, 1.0f - used);
         const float e = tr.dub.cont ? rest : std::min(fadeInGain(tr.dub.n), rest);
-        write(tr, tr.dub, x * e);
+        write(tr, tr.dub, x * e, xr * e);
         tr.dub.env = e;
         return e;
     }
 
     // Refused (memory full), v is not written (nor stored: the delta stays in step) and the take ends at the next
     // sample (see process()); a punch-out fade just goes on.
-    void write(Track& tr, Writer& wr, float v) {
-        if (float* s = sample(tr, wr.w)) *s += v;
+    // vr: the right input's share (see seeIn() for what the right side gets).
+    void write(Track& tr, Writer& wr, float v, float vr) {
+        vr = seeIn(tr, &wr, v, vr);
+        if (float* s = sample(tr, wr.w)) {
+            *s += v;
+            if (tr.right) { if (float* q = sample(tr, tr.bufR, wr.w)) *q += vr; else wr.full = true; }
+        }
         else { v = 0.0f; wr.full = true; }
         if (wr.layer >= 0 && !wr.lost) store(tr, wr, v);
         wr.peak = std::max(wr.peak, std::fabs(v));
@@ -1534,6 +1564,49 @@ private:
 
     // Sample i of tr's buffer, writable (see TrackBuf::at). Loops win over undo: a full pool gives up an undone base,
     // then undo layers for it (evict()). nullptr when none is left to give up: memory full (memoryFull()).
+    // Stereo takes. Every take records its right side from its first sample: the left input's share while the right
+    // input has stayed silent (a mono take goes to both sides), the right input's from the first sample it passes the
+    // floor. Once its last write is done (tail, punch-out fade) it is decided: right silent or the same as the left the
+    // whole take is mono, and a track that was mono gives its right side back. A take starting while the last one is
+    // undecided joins it (Rec->Dub). Until the right input has ever sounded (rightSeen_), a take on a mono track keeps
+    // no right side at all: an unwired second input costs nothing (see rightAlive()).
+    void beginTake(Track& tr, bool delta) {
+        if (tr.deciding) return;                         // joins the take still undecided
+        tr.deciding = true;
+        tr.sil = tr.same = true;
+        tr.wasMono = !tr.right;
+        if (!tr.right && rightSeen_) makeRight(tr, delta);
+    }
+    void makeRight(Track& tr, bool copy) {               // copy: the right side starts as the left (shared blocks)
+        if (copy) tr.bufR.shareFrom(pool_, tr.buf); else tr.bufR.clear(pool_);
+        tr.right = true;
+    }
+    // The flags, per sample written into a take (v, vr: the left and right shares). Returns the right side's share.
+    float seeIn(Track& tr, const Writer* wr, float v, float vr) {
+        if (std::fabs(vr - v) > kSilenceFloor) tr.same = false;
+        if (tr.sil && std::fabs(vr) > kSilenceFloor) { tr.sil = false; rightAlive(tr, wr); }
+        return tr.sil ? v : vr;
+    }
+    // The right input first passed the floor in this take: what the right side got so far (the left's copy) goes.
+    // A recording not yet heard (no delta, before its close) just starts its right side again, empty.
+    void rightAlive(Track& tr, const Writer* wr) {
+        const bool heard = (wr && wr->layer >= 0) || tr.state == TrackState::Playing;
+        // ponytail: a take begun before the right input ever sounded, or a recording's tail or punch-out fade (already
+        // playing), keeps the left's copy written so far on its right side; take it back with an op if that is heard
+        if (!tr.right) { makeRight(tr, heard); return; }
+        if (!heard) tr.bufR.clear(pool_);
+    }
+    void maybeSettle(Track& tr) {                        // the take's writes all done: decided
+        if (!tr.deciding || writing(tr) || tr.tailEnd || tr.fade.left) return;
+        tr.deciding = false;
+        if ((tr.sil || tr.same) && tr.wasMono && tr.right) { tr.bufR.clear(pool_); tr.right = false; }
+    }
+    void abortTake(Track& tr) {                          // a recording none of which was heard: every block goes back
+        tr.buf.clear(pool_); tr.bufR.clear(pool_);
+        tr.right = tr.deciding = false;
+    }
+    template <class F> void sides(Track& tr, F f) { f(tr.buf); if (tr.right) f(tr.bufR); }   // the same on each side
+
     float* sample(Track& tr, uint32_t i) { return sample(tr, tr.buf, i); }
     float* sample(Track& tr, TrackBuf& b, uint32_t i) {  // b: tr.buf or tr.bufR
         float* s = b.at(pool_, i);
@@ -1628,6 +1701,7 @@ private:
         tr.dub = tr.fade = Writer{};
         tr.tailEnd = 0;
         tr.baseUndone = false;
+        tr.deciding = false;                             // no writer left: the track is emptied (its right goes with it)
     }
 
     // dropLayers, the pending ops too, and the buffer: the track is empty and holds no blocks.

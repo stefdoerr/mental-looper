@@ -86,6 +86,60 @@ static void snapshotReadsBothSides() {
     r.lp.dropSnapshot();
 }
 
+// Task 3: recordings (the first loop, onto the loop) take both sides and decide when their last write is done.
+static uint32_t monoBlocks(const std::vector<float>& l) {   // the same take recorded with the right input unwired
+    Rig m; m.lp.setTailMs(0); m.lp.pressRec(0); m.feed(l); m.lp.pressRec(0); m.silence(2000);
+    return m.lp.blocksUsed();
+}
+static void silentRightRecordsMono() {
+    Rig r; r.lp.setTailMs(0); const auto l = sine(220, 0.1f, 24000);
+    r.lp.pressRec(0); r.feed2(l, std::vector<float>(24000, 0.0f)); r.lp.pressRec(0); r.silence(2000);
+    CHECK(!r.lp.isStereo(0) && r.lp.blocksUsed() == monoBlocks(l));
+    const auto lr = r.loopImageLR(); CHECK(lr.first == lr.second);
+}
+static void sameRightRecordsMono() {
+    Rig r; r.lp.setTailMs(0); const auto l = sine(220, 0.1f, 24000);
+    r.lp.pressRec(0); r.feed2(l, l); r.lp.pressRec(0); r.silence(2000);
+    CHECK(!r.lp.isStereo(0) && r.lp.blocksUsed() == monoBlocks(l));
+}
+static void rightBelowTheFloorStaysMono() {
+    Rig r; r.lp.setTailMs(0); const auto l = sine(220, 0.1f, 24000);
+    r.lp.pressRec(0); r.feed2(l, std::vector<float>(24000, 4e-4f)); r.lp.pressRec(0); r.silence(2000);
+    CHECK(!r.lp.isStereo(0));
+}
+static void differentRightRecordsStereoFromItsFirstSamples() {
+    Rig r; r.lp.setTailMs(0); const auto l = sine(220, 0.1f, 24000);
+    std::vector<float> rr(24000, 0.0f); for (int k = 200; k < 248; ++k) rr[k] = 0.2f;   // 4 ms in, past the fade-in
+    r.lp.pressRec(0); r.feed2(l, rr); r.lp.pressRec(0); r.silence(2000);
+    CHECK(r.lp.isStereo(0) && r.lp.blocksUsed() == 2 * monoBlocks(l));
+    const auto lr = r.loopImageLR();
+    for (int k = 200; k < 248; ++k) CHECK(std::fabs(lr.second[k] - ouro::kCentre * 0.2f) < 1e-6f);
+    CHECK(peak(slice(lr.second, 1000, 23000)) < 1e-6f);        // silence where the right was: no copy of the left
+}
+static void recordingOntoTheLoopDecidesToo() {
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    r.lp.pressRec(1); r.feed2(sine(550, 0.1f, 24000), sine(660, 0.1f, 24000)); r.lp.pressRec(1); r.silence(2000);
+    CHECK(!r.lp.isStereo(0) && r.lp.isStereo(1));
+}
+static void abortDropsTheRight() {
+    Rig r; r.lp.pressRec(0); r.feed2(sine(220, 0.1f, 9600), sine(330, 0.1f, 9600)); r.lp.undo(0); r.silence(1000);
+    CHECK(r.lp.state(0) == ouro::TrackState::Empty && r.lp.blocksUsed() == 0);
+}
+static void theTailIsPartOfTheTake() {                // Tail 50 ms: right sound only in the tail makes it stereo
+    Rig r; r.lp.setTailMs(50.0f); const auto l = sine(220, 0.1f, 24000);
+    r.lp.pressRec(0); r.feed2(l, std::vector<float>(24000, 0.0f)); r.lp.pressRec(0);
+    std::vector<float> rr(2400, 0.0f); rr[100] = 0.3f;
+    r.feed2(sine(220, 0.1f, 2400), rr); r.silence(2000);
+    CHECK(r.lp.isStereo(0));
+}
+static void backDatedStartKeepsTheRight() {           // Review Focus 5: a 3 ms trigger latency back-dates the press
+    Rig r; r.lp.setTailMs(0); r.lp.setTriggerLatencyMs(3.0f);
+    std::vector<float> l = sine(220, 0.1f, 4800), rr(4800, 0.0f); rr[4800 - 100] = 0.3f;   // 100 samples before the press
+    r.feed2(l, rr); r.lp.pressRec(0); r.feed2(sine(220, 0.1f, 24000), std::vector<float>(24000, 0.0f));
+    r.lp.pressRec(0); r.silence(2000);
+    CHECK(r.lp.isStereo(0));
+}
+
 int main() {
     unwiredRightKeepsDryCentred();
     dryGoesStereoOnceTheRightSounds();
@@ -97,5 +151,13 @@ int main() {
     copyOnEntryKeepsStereo();
     clearMakesMonoAndFreesTheRight();
     snapshotReadsBothSides();
+    silentRightRecordsMono();
+    sameRightRecordsMono();
+    rightBelowTheFloorStaysMono();
+    differentRightRecordsStereoFromItsFirstSamples();
+    recordingOntoTheLoopDecidesToo();
+    abortDropsTheRight();
+    theTailIsPartOfTheTake();
+    backDatedStartKeepsTheRight();
     REPORT();
 }
