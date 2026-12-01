@@ -140,6 +140,88 @@ static void backDatedStartKeepsTheRight() {           // Review Focus 5: a 3 ms 
     CHECK(r.lp.isStereo(0));
 }
 
+// Task 4: overdubs, undo and redo. Pass 2 of a dub is captured while still overdubbing (captureLR feeds zeros, so the
+// dub adds nothing): it plays what pass 1 wrote. A dub pressed at position p writes input sample k at position
+// (p + k) % L (Offset 0, latency 0).
+static void wireRight(Rig& r) {                       // the right input sounds once (dry off): takes keep a right side
+    std::vector<float> l(128, 0.0f), rr(128, 0.0f); rr[64] = 0.01f; r.feed2(l, rr);
+    CHECK(r.lp.rightInputSeen());
+}
+static void monoOverdubOnAMonoTrackStaysMono() {     // blocksUsed() counts the loops and undo, as a mono rig does
+    Rig r, m; r.lp.setTailMs(0); m.lp.setTailMs(0); wireRight(r); recordBase(r, 24000, 0.1f); recordBase(m, 24000, 0.1f);
+    const auto d = sine(550, 0.05f, 24000);
+    r.lp.pressRec(0); r.feed2(d, std::vector<float>(24000, 0.0f)); r.lp.pressRec(0); r.silence(2000);
+    m.lp.pressRec(0); m.feed(d); m.lp.pressRec(0); m.silence(2000);
+    CHECK(!r.lp.isStereo(0) && r.lp.blocksUsed() == m.lp.blocksUsed());   // the right copy and its delta went back
+}
+static void stereoOverdubMakesStereoAndUndoMakesMonoAgain() {
+    Rig r; r.lp.setTailMs(0); const auto b = recordBase(r, 24000, 0.1f);   // mono units
+    const auto dl = sine(550, 0.05f, 24000), dr = sine(660, 0.05f, 24000);
+    r.lp.pressRec(0); r.feed2(dl, dr); r.lp.pressRec(0); r.silence(2000);
+    CHECK(r.lp.isStereo(0));
+    r.lp.undo(0); r.silence(24000 + 2000);
+    CHECK(!r.lp.isStereo(0));
+    auto lr = r.loopImageLR(); for (uint32_t i = 0; i < 24000; i += 7) CHECK(std::fabs(lr.second[i] - ouro::kCentre * b[i]) < 1e-5f);
+    r.lp.redo(0); r.silence(24000 + 2000);
+    CHECK(r.lp.isStereo(0));
+    lr = r.loopImageLR();
+    for (uint32_t k = 1000; k < 23000; k += 7) CHECK(std::fabs(lr.second[k] - ouro::kCentre * (b[k] + dr[k])) < 1e-4f);
+}
+static void monoOverdubOnAStereoTrackIsHeardOnBothSidesFromItsSecondPass() {
+    Rig r; const auto l = sine(220, 0.1f, 24000), rr = sine(330, 0.1f, 24000), d = sine(550, 0.05f, 24000);
+    importPiece(r, l, &rr); r.lp.restart(); r.silence(1000);                // position 1000
+    r.lp.pressRec(0); r.feed2(d, std::vector<float>(24000, 0.0f));           // pass 1
+    const auto two = r.captureLR(24000);                                     // pass 2, index k = dub sample k
+    for (uint32_t k = 1000; k < 23000; k += 7)
+        CHECK(std::fabs(two.second[k] - ouro::kCentre * (rr[(1000 + k) % 24000] + d[k])) < 1e-4f);
+    r.lp.pressRec(0); r.silence(2000); CHECK(r.lp.isStereo(0));
+    r.lp.undo(0); r.silence(24000 + 2000);                                   // the dub's right side goes too
+    const auto lr = r.loopImageLR();
+    for (uint32_t i = 0; i < 24000; i += 7) CHECK(std::fabs(lr.second[i] - ouro::kCentre * rr[i]) < 1e-5f);
+}
+static void stereoOverdubOnAMonoTrackIsHeardInStereoDuringTheTake() {
+    Rig r; r.lp.setTailMs(0); const auto b = recordBase(r, 24000, 0.1f);    // mono units; position 0 after it
+    const auto dl = sine(550, 0.05f, 24000), dr = sine(660, 0.05f, 24000);
+    r.lp.pressRec(0); r.feed2(dl, dr);
+    const auto two = r.captureLR(24000);
+    for (uint32_t k = 1000; k < 23000; k += 7) {
+        CHECK(std::fabs(two.first[k] - ouro::kCentre * (b[k] + dl[k])) < 1e-4f);
+        CHECK(std::fabs(two.second[k] - ouro::kCentre * (b[k] + dr[k])) < 1e-4f);
+    }
+    r.lp.pressRec(0);
+}
+static void rightComingAliveMidTakeLeavesNoLeftCopy() {
+    Rig r; r.lp.setTailMs(0); wireRight(r); const auto b = recordBase(r, 24000, 0.1f);
+    const auto dl = sine(550, 0.05f, 24000), dr = sine(660, 0.05f, 24000);
+    r.lp.pressRec(0); r.feed2(dl, std::vector<float>(24000, 0.0f)); r.feed2(dl, dr); r.lp.pressRec(0);
+    r.silence(24000 + 2000);
+    CHECK(r.lp.isStereo(0));
+    const auto lr = r.loopImageLR();
+    for (uint32_t k = 1000; k < 23000; k += 7) {
+        CHECK(std::fabs(lr.first[k] - ouro::kCentre * (b[k] + 2.0f * dl[k])) < 1e-4f);
+        CHECK(std::fabs(lr.second[k] - ouro::kCentre * (b[k] + dr[k])) < 1e-4f);   // pass 1's left copy is gone
+    }
+}
+static void runningRightDeltaDoesNotCountTowardTheBudget() {
+    Rig r; r.lp.setTailMs(0); wireRight(r); recordBase(r, 24000, 0.1f);
+    r.lp.pressRec(0); r.feed2(sine(550, 0.05f, 12000), std::vector<float>(12000, 0.0f));   // mid-take
+    CHECK(r.lp.undoBytes() == 3 * 4096 * sizeof(float));                    // the left delta's 3 blocks only
+    r.lp.pressRec(0);
+}
+static void fullPoolDuringAStereoOverdubCloses() {    // Review Focus 2: 20 blocks; four stereo passes need about 30
+    Rig r(48000.0, 128, 20 * 4096 * sizeof(float)); r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    r.lp.pressRec(0); r.feed2(sine(550, 0.05f, 96000), sine(660, 0.05f, 96000)); r.silence(2000);
+    CHECK(r.lp.state(0) == ouro::TrackState::Playing);
+    const auto lr = r.loopImageLR(); CHECK(r.lp.isStereo(0) == (maxAbsDiff(lr.first, lr.second) > 1e-4f));
+}
+static void switchClosingAStereoOverdubKeepsStereo() { // Review Focus 3
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    r.lp.pressRec(0); r.feed2(sine(550, 0.05f, 6000), sine(660, 0.05f, 6000));
+    r.lp.setPart(1); r.feed2(sine(550, 0.05f, 24000), sine(660, 0.05f, 24000)); r.silence(2000);
+    CHECK(r.lp.part() == 1 && r.lp.isStereo(0));
+    r.lp.setPart(0); r.silence(24000 + 2000); CHECK(r.lp.isStereo(0));
+}
+
 int main() {
     unwiredRightKeepsDryCentred();
     dryGoesStereoOnceTheRightSounds();
@@ -159,5 +241,13 @@ int main() {
     abortDropsTheRight();
     theTailIsPartOfTheTake();
     backDatedStartKeepsTheRight();
+    monoOverdubOnAMonoTrackStaysMono();
+    stereoOverdubMakesStereoAndUndoMakesMonoAgain();
+    monoOverdubOnAStereoTrackIsHeardOnBothSidesFromItsSecondPass();
+    stereoOverdubOnAMonoTrackIsHeardInStereoDuringTheTake();
+    rightComingAliveMidTakeLeavesNoLeftCopy();
+    runningRightDeltaDoesNotCountTowardTheBudget();
+    fullPoolDuringAStereoOverdubCloses();
+    switchClosingAStereoOverdubKeepsStereo();
     REPORT();
 }

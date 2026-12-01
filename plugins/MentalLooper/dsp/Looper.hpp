@@ -338,7 +338,7 @@ public:
             // ponytail: undone during its 5 ms punch-out fade, the layer keeps a hard cut where the fade stopped, which
             // a redo brings back; let the fade finish into the delta if that is heard
             if (tr.fade.left && tr.fade.layer == int32_t(i)) tr.fade.left = 0;   // stop writing into it
-            addOp(tr, tr.layers[i].d, -1.0f, true, int32_t(i));
+            addOp(tr, tr.layers[i].d, tr.layers[i].dR, -1.0f, true, int32_t(i));
             ++changes_;
         } else if (tr.state == TrackState::Playing) {    // the base: the output ramps out, the buffer stays for redo
             tr.state = TrackState::Empty;
@@ -358,7 +358,8 @@ public:
             if (pend_.t == t) cancelWaiting();           // waiting for the line on it
             ++changes_;
         } else if (tr.undoTop < tr.redoTop && tr.nOps < kMaxPendingOps) {
-            addOp(tr, tr.layers[tr.undoTop].d, 1.0f, true, int32_t(tr.undoTop));
+            if (tr.layers[tr.undoTop].madeR && !tr.right) makeRight(tr, true);   // its right side is built again
+            addOp(tr, tr.layers[tr.undoTop].d, tr.layers[tr.undoTop].dR, 1.0f, true, int32_t(tr.undoTop));
             ++tr.undoTop;
             ++changes_;
         }
@@ -375,7 +376,7 @@ public:
         if (tr.state != TrackState::Playing || tr.undoTop == 0 || tr.nOps >= kMaxPendingOps) return;
         const uint32_t i = --tr.undoTop;
         if (tr.fade.left && tr.fade.layer == int32_t(i)) tr.fade.left = 0;   // stop writing into it
-        addOp(tr, tr.layers[i].d, -1.0f, true, int32_t(i));
+        addOp(tr, tr.layers[i].d, tr.layers[i].dR, -1.0f, true, int32_t(i));
         ++changes_;
     }
     // Cancels t's arm, its press wait or a pending restart (every track's); true if one was. A waiting new part (any
@@ -797,8 +798,9 @@ public:
                 if ((i + len - op.at) % len >= op.len - op.done) continue;
                 if (op.fold) v += b.get(pool_, i + len);
                 else {
-                    const uint32_t off = (i + len - op.d.start()) % len;
-                    if (off < op.d.length()) v += op.sign * op.d.read(pool_, c[j], off);
+                    const Delta& d = side && tr.right ? op.dR : op.d;
+                    const uint32_t off = (i + len - d.start()) % len;
+                    if (off < d.length()) v += op.sign * d.read(pool_, c[j], off);
                 }
             }
             dst[k] = v;
@@ -943,10 +945,14 @@ public:
 
 private:
     static constexpr uint32_t kOpSlots = 2 * (kMaxPendingOps + 1);
-    struct Layer { Delta d; uint32_t seq = 0; uint8_t refs = 0; };   // refs: pending ops reading d
+    // refs: pending ops reading d (and dR). dR: the right side's delta (empty on a track without one; it can begin later
+    // than d, see rightAlive()). madeR: this overdub turned a mono track stereo (its undo makes it mono again).
+    struct Layer { Delta d, dR; uint32_t seq = 0; uint8_t refs = 0; bool madeR = false; };
     struct Op {                          // pending undo/redo: adds sign*d at the playhead over the len positions it owes
         Delta d;                         // a copy of the handle: the blocks are shared with the layer
         DeltaCursor c;
+        Delta dR;                        // the same on the right side (added only while the track has one)
+        DeltaCursor cR;
         float sign = 0.0f;
         uint32_t at = 0;                 // the next position it owes: it applies only when the playhead is there
         uint32_t done = 0, len = 0;      // positions applied; ramps for ramp_, ends at len (at most one pass)
@@ -960,6 +966,8 @@ private:
         uint32_t left = 0;               // punch-out fade samples to go (0 = idle)
         float env = 0.0f, peak = 0.0f;   // last envelope; peak |v| written
         DeltaCursor c;
+        uint32_t nR = 0;                 // samples stored in the right delta since it began (its offset = nR mod L)
+        DeltaCursor cR;
         bool cont = false, lost = false; // cont: envelope = 1 - what others write (Rec->Dub, handover); lost: pool full
         bool offset = true;              // written at the Offset behind the playhead (see startDub)
         bool full = false;               // a write was refused: memory full (see write())
@@ -972,6 +980,8 @@ private:
         // The take under way (from its start to its last write, see beginTake()): its right input silent so far (sil),
         // the same as the left so far (same); right was off when it began (wasMono).
         bool deciding = false, sil = true, same = true, wasMono = false;
+        int32_t monoLayer = -1;          // the layer of the lone overdub that began it on a mono track (-1: none)
+        uint32_t groupSeq = 0;           // the seq its first layer takes: its layers are those from there on
         Layer* layers = nullptr;         // [0, undoTop) undo stack, [undoTop, redoTop) redo stack, top at undoTop
         uint32_t undoTop = 0, redoTop = 0;
         uint32_t baked = 0;              // dubs left in buf without a layer (evicted, or not stored): layerCount() keeps them
@@ -1403,6 +1413,8 @@ private:
             dub.layer = int32_t(tr.undoTop);
             Layer& ly = tr.layers[tr.undoTop];
             ly.d.begin(dub.w);
+            ly.dR.begin(dub.w);
+            ly.madeR = false;
             ly.seq = ++seq_;
             ly.refs = 0;
         }
@@ -1431,16 +1443,19 @@ private:
         tr.state = TrackState::Playing;
         if (dub.layer >= 0) {
             Delta& d = tr.layers[dub.layer].d;
+            Delta& dR = tr.layers[dub.layer].dR;
             if (dub.lost) {                              // the pool was full: the audio stays, without undo
                 d.release(pool_);
+                dR.release(pool_);
                 pool_.markFull();                        // the release frees plenty, but FULL says why the take was cut
                 dub.layer = -1;
                 ++tr.baked;
             } else if (d.length() == 0) {
                 return;                                  // nothing written (D = 0, both presses in one gap)
             } else if (cancel ? tr.nOps <= kMaxPendingOps : dub.peak < kSilenceFloor && tr.nOps < kMaxPendingOps) {
-                addOp(tr, d, -1.0f, cancel, -1);         // the op owns the blocks now
+                addOp(tr, d, dR, -1.0f, cancel, -1);     // the op owns the blocks now
                 d.begin(0);
+                dR.begin(0);
                 return;                                  // all of it is subtracted: nothing to fade out
             } else {                                     // a layer (silent, or a cancel, only if no op slot is free)
                 // ponytail: one spare slot: a 2nd cancel within one pass at the cap keeps its layer; more spares if hit
@@ -1502,17 +1517,23 @@ private:
                 if (float* s = sample(tr, tr.pos)) *s += tr.buf.get(pool_, tr.pos + tr.len);
                 if (tr.right) if (float* s = sample(tr, tr.bufR, tr.pos)) *s += tr.bufR.get(pool_, tr.pos + tr.len);
             } else {
+                const float hold = op.ramp && op.done < ramp_ ? 1.0f - float(op.done) / float(ramp_) : 0.0f;
                 const uint32_t off = (tr.pos + tr.len - op.d.start()) % tr.len;
                 if (off < op.d.length()) {
                     const float v = op.sign * op.d.read(pool_, op.c, off);
                     if (float* s = sample(tr, tr.pos)) *s += v;
-                    if (op.ramp && op.done < ramp_) adj -= v * (1.0f - float(op.done) / float(ramp_));
+                    adj -= v * hold;
+                }
+                const uint32_t offR = (tr.pos + tr.len - op.dR.start()) % tr.len;
+                if (tr.right && offR < op.dR.length()) {
+                    const float v = op.sign * op.dR.read(pool_, op.cR, offR);
+                    if (float* s = sample(tr, tr.bufR, tr.pos)) *s += v;
+                    adjR -= v * hold;
                 }
             }
             if (++op.at == tr.len) op.at = 0;
             if (++op.done == op.len) endOp(tr, k); else ++k;
         }
-        (void)adjR;                                      // the right deltas' hold-back: none yet
         return adj;
     }
 
@@ -1553,11 +1574,12 @@ private:
         vr = seeIn(tr, &wr, v, vr);
         if (float* s = sample(tr, wr.w)) {
             *s += v;
-            if (tr.right) { if (float* q = sample(tr, tr.bufR, wr.w)) *q += vr; else wr.full = true; }
+            if (tr.right) { if (float* q = sample(tr, tr.bufR, wr.w)) *q += vr; else { vr = 0.0f; wr.full = true; } }
         }
-        else { v = 0.0f; wr.full = true; }
+        else { v = vr = 0.0f; wr.full = true; }
         if (wr.layer >= 0 && !wr.lost) store(tr, wr, v);
-        wr.peak = std::max(wr.peak, std::fabs(v));
+        if (wr.layer >= 0 && !wr.lost && tr.right) storeR(tr, wr, vr);
+        wr.peak = std::max(wr.peak, std::max(std::fabs(v), tr.right ? std::fabs(vr) : 0.0f));
         if (++wr.w == tr.len) wr.w = 0;
         ++wr.n;
     }
@@ -1571,10 +1593,12 @@ private:
     // undecided joins it (Rec->Dub). Until the right input has ever sounded (rightSeen_), a take on a mono track keeps
     // no right side at all: an unwired second input costs nothing (see rightAlive()).
     void beginTake(Track& tr, bool delta) {
-        if (tr.deciding) return;                         // joins the take still undecided
+        if (tr.deciding) { tr.monoLayer = -1; return; }  // joins the take still undecided
         tr.deciding = true;
         tr.sil = tr.same = true;
         tr.wasMono = !tr.right;
+        tr.monoLayer = !tr.right && delta ? int32_t(tr.undoTop) : -1;   // the layer startDub() opens next
+        tr.groupSeq = seq_ + 1;                          // the seq it gives that layer
         if (!tr.right && rightSeen_) makeRight(tr, delta);
     }
     void makeRight(Track& tr, bool copy) {               // copy: the right side starts as the left (shared blocks)
@@ -1582,24 +1606,42 @@ private:
         tr.right = true;
     }
     // The flags, per sample written into a take (v, vr: the left and right shares). Returns the right side's share.
-    float seeIn(Track& tr, const Writer* wr, float v, float vr) {
+    float seeIn(Track& tr, Writer* wr, float v, float vr) {
         if (std::fabs(vr - v) > kSilenceFloor) tr.same = false;
         if (tr.sil && std::fabs(vr) > kSilenceFloor) { tr.sil = false; rightAlive(tr, wr); }
         return tr.sil ? v : vr;
     }
     // The right input first passed the floor in this take: what the right side got so far (the left's copy) goes.
     // A recording not yet heard (no delta, before its close) just starts its right side again, empty.
-    void rightAlive(Track& tr, const Writer* wr) {
-        const bool heard = (wr && wr->layer >= 0) || tr.state == TrackState::Playing;
-        // ponytail: a take begun before the right input ever sounded, or a recording's tail or punch-out fade (already
-        // playing), keeps the left's copy written so far on its right side; take it back with an op if that is heard
-        if (!tr.right) { makeRight(tr, heard); return; }
-        if (!heard) tr.bufR.clear(pool_);
+    // An overdub hands its right delta so far (the copy) to an op that subtracts it as the playhead passes, as an undo
+    // does, and starts a new one.
+    void rightAlive(Track& tr, Writer* wr) {
+        const bool delta = wr && wr->layer >= 0, heard = delta || tr.state == TrackState::Playing;
+        // ponytail: a take begun before the right input ever sounded, a recording's tail or punch-out fade (already
+        // playing), or an overdub with no op slot free keeps the left's copy written so far on its right side; take it
+        // back with an op if that is heard
+        if (!tr.right) makeRight(tr, heard);
+        else if (!heard) tr.bufR.clear(pool_);
+        else if (delta && tr.layers[wr->layer].dR.length() && tr.nOps < kOpSlots)
+            addOp(tr, Delta(), tr.layers[wr->layer].dR, -1.0f, true, -1);   // the op owns the copy's blocks
+        if (delta) { tr.layers[wr->layer].dR.begin(wr->w); wr->nR = 0; wr->cR = DeltaCursor{}; }
     }
+    // Mono and the track was mono: its right side and the right deltas of the take's layers go back. Else those deltas
+    // count toward the undo budget from now on, and a lone overdub that made the track stereo is marked (madeR).
     void maybeSettle(Track& tr) {                        // the take's writes all done: decided
         if (!tr.deciding || writing(tr) || tr.tailEnd || tr.fade.left) return;
         tr.deciding = false;
-        if ((tr.sil || tr.same) && tr.wasMono && tr.right) { tr.bufR.clear(pool_); tr.right = false; }
+        const bool drop = (tr.sil || tr.same) && tr.wasMono;
+        for (uint32_t i = 0; i < tr.redoTop; ++i) {
+            Layer& ly = tr.layers[i];
+            if (ly.seq < tr.groupSeq) continue;
+            // ponytail: a layer of the take already undone and still read by its op keeps its right delta (as undo) till
+            // the layer goes; free it once the op ends if the memory matters
+            if (drop && !ly.refs) ly.dR.release(pool_); else ly.dR.retag(pool_, BlockPool::Kind::Undo);
+        }
+        if (!drop && tr.wasMono && tr.right && tr.monoLayer >= 0 && tr.monoLayer < int32_t(tr.redoTop))
+            tr.layers[tr.monoLayer].madeR = true;
+        if (drop && tr.right) { tr.bufR.clear(pool_); tr.right = false; }
     }
     void abortTake(Track& tr) {                          // a recording none of which was heard: every block goes back
         tr.buf.clear(pool_); tr.bufR.clear(pool_);
@@ -1638,6 +1680,16 @@ private:
                 if (!dropRaw() && !evict()) { wr.lost = true; pool_.markFull(); break; }   // the raw take goes first
         }
     }
+    // The right delta's twin. Its blocks are Pending while the take is undecided: they count toward the undo budget only
+    // once it turns out stereo (see maybeSettle()).
+    void storeR(Track& tr, Writer& wr, float v) {
+        if (wr.nR >= tr.len) tr.layers[wr.layer].dR.accumulate(pool_, wr.cR, wr.nR % tr.len, v);
+        else {
+            while (!tr.layers[wr.layer].dR.append(pool_, v, BlockPool::Kind::Pending))
+                if (!dropRaw() && !evict()) { wr.lost = true; pool_.markFull(); break; }
+        }
+        ++wr.nR;
+    }
 
     // Frees one layer, in any part: a redo entry, else the oldest undo layer. A track offers the redo entry undone
     // longest ago (the far end of its redo stack, redone last), so its next redo stays the layer just undone; across tracks
@@ -1664,11 +1716,13 @@ private:
         if (!bt) return false;
         Track& tr = *bt;
         tr.layers[bi].d.release(pool_);
+        tr.layers[bi].dR.release(pool_);
         const uint32_t top = tr.redoTop + (tr.state == TrackState::Overdubbing ? 1 : 0);   // + the overdub's slot
         std::copy(tr.layers + bi + 1, tr.layers + top, tr.layers + bi);
         auto fix = [&](int32_t& l) { if (l > int32_t(bi) && l < int32_t(top)) --l; };
         fix(tr.dub.layer);
         fix(tr.fade.layer);
+        fix(tr.monoLayer);
         for (uint32_t k = 0; k < tr.nOps; ++k) fix(tr.ops[k].layer);
         if (bi < tr.undoTop) { --tr.undoTop; ++tr.baked; }   // an undo layer: its sound stays in buf
         --tr.redoTop;
@@ -1684,13 +1738,14 @@ private:
     // them on if another reader ends later).
     void dropLayer(Track& tr, uint32_t i) {
         Layer& ly = tr.layers[i];
-        if (ly.refs == 0) { ly.d.release(pool_); return; }
+        if (ly.refs == 0) { ly.d.release(pool_); ly.dR.release(pool_); return; }
         Op* newest = nullptr;
         for (uint32_t k = 0; k < tr.nOps; ++k)
             if (tr.ops[k].layer == int32_t(i)) { tr.ops[k].layer = -1; newest = &tr.ops[k]; }
         newest->owns = true;
         ly.refs = 0;
         ly.d.begin(0);
+        ly.dR.begin(0);
     }
 
     // Empties both stacks (and the overdub in progress) and stops the track's writers. The buffer stays.
@@ -1707,7 +1762,7 @@ private:
     // dropLayers, the pending ops too, and the buffer: the track is empty and holds no blocks.
     void wipe(Track& tr) {
         dropLayers(tr);                                  // first: it hands layers still read to their ops
-        for (uint32_t k = 0; k < tr.nOps; ++k) if (tr.ops[k].owns) tr.ops[k].d.release(pool_);
+        for (uint32_t k = 0; k < tr.nOps; ++k) if (tr.ops[k].owns) { tr.ops[k].d.release(pool_); tr.ops[k].dR.release(pool_); }
         tr.nOps = 0;
         tr.buf.clear(pool_);
         tr.bufR.clear(pool_);
@@ -1722,10 +1777,11 @@ private:
     // layer >= 0: d is that layer's delta; -1: the op owns d.
     // ponytail: an op lasts one pass of its track, up to 5 min on a long one, and holds its slot that long: presses past
     // kMaxPendingOps within one long pass are ignored; more slots if a foot ever gets there
-    void addOp(Track& tr, const Delta& d, float sign, bool ramp, int32_t layer) {
+    void addOp(Track& tr, const Delta& d, const Delta& dR, float sign, bool ramp, int32_t layer) {
         Op& op = tr.ops[tr.nOps++];
         op = Op{};
         op.d = d;
+        op.dR = dR;
         op.sign = sign;
         op.at = tr.pos;
         op.len = tr.len;
@@ -1750,10 +1806,15 @@ private:
         Op& op = tr.ops[k];
         if (op.owns) {
             uint32_t j = 0;
-            while (j < tr.nOps && (j == k || !tr.ops[j].d.shares(op.d))) ++j;
-            if (j < tr.nOps) tr.ops[j].owns = true; else op.d.release(pool_);
+            while (j < tr.nOps && (j == k || !(tr.ops[j].d.shares(op.d) || tr.ops[j].dR.shares(op.dR)))) ++j;
+            if (j < tr.nOps) tr.ops[j].owns = true; else { op.d.release(pool_); op.dR.release(pool_); }
         } else if (op.layer >= 0) {
             --tr.layers[op.layer].refs;
+            // The undo of the overdub that made the track stereo is in: mono again (not while a take decides its own)
+            if (op.sign < 0.0f && op.layer >= int32_t(tr.undoTop) && tr.layers[op.layer].madeR && tr.right && !tr.deciding) {
+                tr.bufR.clear(pool_);
+                tr.right = false;
+            }
         }
         const bool fold = op.fold;
         std::copy(tr.ops + k + 1, tr.ops + tr.nOps, tr.ops + k);   // keep start order
@@ -1817,7 +1878,7 @@ private:
             A.len = rel(o) + (o.len - o.done) - tr.len;
             A.done = 0;
             A.owns = false;
-            A.c = DeltaCursor{};
+            A.c = A.cR = DeltaCursor{};
             if (A.layer >= 0) ++tr.layers[A.layer].refs;
             o.len = tr.len - rel(o);
             o.done = 0;
@@ -1878,14 +1939,16 @@ private:
         drop(d);                                         // a base kept for redo goes: the part counted as empty
         d.buf.shareFrom(pool_, s.buf);
         if ((d.right = s.right)) d.bufR.shareFrom(pool_, s.bufR);
+        d.deciding = s.deciding; d.sil = s.sil; d.same = s.same; d.wasMono = s.wasMono;   // a copy during a punch-out
+        d.groupSeq = s.groupSeq; d.monoLayer = -1;                                         // fade decides on its own
         d.state = TrackState::Playing;
         d.len = s.len; d.pos = s.pos; d.phase = s.phase;
         for (uint32_t k = 0; k < s.nOps; ++k) {
             Op& o = d.ops[k] = s.ops[k];
             o.layer = -1;
-            o.c = DeltaCursor{};
-            o.owns = std::none_of(d.ops, d.ops + k, [&](const Op& e) { return e.d.shares(o.d); });
-            if (o.owns) o.d.retain(pool_);
+            o.c = o.cR = DeltaCursor{};
+            o.owns = std::none_of(d.ops, d.ops + k, [&](const Op& e) { return e.d.shares(o.d) || e.dR.shares(o.dR); });
+            if (o.owns) { o.d.retain(pool_); o.dR.retain(pool_); }
         }
         d.nOps = s.nOps;
         d.fade = s.fade;

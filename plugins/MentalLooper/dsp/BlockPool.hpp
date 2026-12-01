@@ -13,7 +13,9 @@ namespace ouro {
 class BlockPool {
 public:
     static constexpr uint32_t kBlock = 4096;   // samples per block (16 KiB)
-    enum class Kind : uint8_t { Undo, Audio, Spare };   // Spare: audio kept on the side, given up first (allocSoft)
+    // Spare: audio kept on the side, given up first (allocSoft). Pending: undo a running take's right side holds, not
+    // counted toward the budget until the take turns out stereo (it is retagged Undo then, or freed).
+    enum class Kind : uint8_t { Undo, Audio, Spare, Pending };
 
     BlockPool() = default;
     BlockPool(const BlockPool&) = delete;

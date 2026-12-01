@@ -12,10 +12,10 @@ class Delta {
 public:
     void begin(uint32_t startPos) { start_ = startPos; length_ = 0; head_ = tail_ = -1; }
 
-    bool append(BlockPool& p, float v) {
+    bool append(BlockPool& p, float v, BlockPool::Kind k = BlockPool::Kind::Undo) {
         const uint32_t i = length_ % BlockPool::kBlock;
         if (i == 0) {
-            int32_t b = p.alloc(BlockPool::Kind::Undo);
+            int32_t b = p.alloc(k);
             if (b < 0) return false;
             if (tail_ >= 0) p.next(tail_) = b; else head_ = b;
             tail_ = b;
@@ -42,6 +42,8 @@ public:
 
     // One more owner of every block: a copy of this handle that releases on its own (see release()).
     void retain(BlockPool& p) const { for (int32_t b = head_; b >= 0; b = p.next(b)) p.addRef(b); }
+
+    void retag(BlockPool& p, BlockPool::Kind k) const { for (int32_t b = head_; b >= 0; b = p.next(b)) p.setKind(b, k); }
 
     void release(BlockPool& p) {
         for (int32_t b = head_; b >= 0;) { int32_t n = p.next(b); p.free(b); b = n; }
