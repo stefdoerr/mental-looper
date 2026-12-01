@@ -7,7 +7,9 @@ namespace ouro {
 // What a saved piece holds besides the audio. No I/O here.
 struct PieceTrack {                            // a constructor, not member defaults: GCC 4.9 (see Ramp in Looper.hpp)
     uint32_t len; float volDb; bool on; float pan;   // pan: -100..100
-    PieceTrack(uint32_t l = 0, float v = 0.0f, bool o = true, float p = 0.0f) : len(l), volDb(v), on(o), pan(p) {}
+    bool stereo;                               // a right side too (a 2-channel WAV), twice the blocks
+    PieceTrack(uint32_t l = 0, float v = 0.0f, bool o = true, float p = 0.0f, bool s = false)
+        : len(l), volDb(v), on(o), pan(p), stereo(s) {}
 };
 struct PieceMeta {
     uint32_t rate = 0, loop = 0, bars = 1;     // sample rate, L, the first loop's bars
@@ -25,7 +27,7 @@ inline uint32_t blocksFor(const PieceMeta& m) {
     uint32_t n = 0;
     for (int p = 0; p < kParts; ++p)
         for (int t = 0; t < kTracks; ++t)
-            n += (m.track[p][t].len + BlockPool::kBlock - 1) / BlockPool::kBlock;
+            n += (m.track[p][t].len + BlockPool::kBlock - 1) / BlockPool::kBlock * (m.track[p][t].stereo ? 2 : 1);
     return n;
 }
 }

@@ -101,10 +101,10 @@ public:
         rawCap_ = cap_ + 2 * margin_;                  // index space plus the raw margins either side
         for (Part& pt : parts_)
             for (Track& tr : pt)
-                if (!tr.buf.init(rawCap_)) return fail();
+                if (!tr.buf.init(rawCap_) || !tr.bufR.init(rawCap_)) return fail();
         for (Part& pt : snap_)
             for (Track& tr : pt)
-                if (!tr.buf.init(rawCap_)) return fail();
+                if (!tr.buf.init(rawCap_) || !tr.bufR.init(rawCap_)) return fail();
         if (!rawBuf_.init(rawCap_)) return fail();
         if (!(hist_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
         if (!(histR_ = static_cast<float*>(std::calloc(ringLen_, sizeof(float))))) return fail();
@@ -242,9 +242,10 @@ public:
                 Part& P = cur();                         // the current part's tracks (a switch below changes it)
                 float wetL = 0.0f, wetR = 0.0f;
                 OURO_UNROLL for (Track& tr : P) {        // read before write: the player hears the dry path
-                    const float v = play(tr);
+                    float vr;
+                    const float v = play(tr, vr);
                     wetL += v * tr.pl.next(tr.panL, ramp_);
-                    wetR += v * tr.pr.next(tr.panR, ramp_);
+                    wetR += vr * tr.pr.next(tr.panR, ramp_);
                 }
                 if (xf_) crossfade(wetL, wetR);          // a retrigger's 3 ms; else only this test
                 if (out_ >= 0) finishOut(x, used, wetL, wetR);   // a switch's outgoing part; else only this test
@@ -260,8 +261,9 @@ public:
                 if (tp_ == Transport::Stopping && lg_.ended() && !overlap()) { at_ = i + 1; park(); at_ = 0; }
             } else if (pvLeft_) {                        // stopped: a trim's preview (see moveTrim)
                 const Track& tr = cur()[trim_.track];
-                const float v = preview();
-                yL += v * tr.panL; yR += v * tr.panR;
+                float vr;
+                const float v = preview(vr);
+                yL += v * tr.panL; yR += vr * tr.panR;
             }
             histUsed_[h] = used;
             outL[i] = softclip(kCentre * yL);
@@ -611,6 +613,8 @@ public:
     }
     void toggleOn(int t) { if (inRange(t)) { cur()[t].on = !cur()[t].on; ++changes_; } }
     bool isOn(int t) const { return inRange(t) && cur()[t].on; }
+    // The track keeps a right side of its own (a stereo take, or a stereo piece or file); else its audio plays on both.
+    bool isStereo(int t) const { return valid(t) && cur()[t].state != TrackState::Empty && cur()[t].right; }
     void setVolumeDb(int t, float db) {
         if (!inRange(t)) return;
         db = std::max(-60.0f, std::min(db, 6.0f));                // NaN -> -60, +inf -> +6
@@ -760,7 +764,8 @@ public:
             for (int t = 0; t < kTracks; ++t) {
                 const Track& s = parts_[p][t];
                 copy(snap_[p][t], s);
-                m.track[p][t] = {s.state == TrackState::Empty ? 0 : s.len, s.volDb, s.on, s.pan};
+                m.track[p][t] = PieceTrack(s.state == TrackState::Empty ? 0 : s.len, s.volDb, s.on, s.pan,
+                                           s.state != TrackState::Empty && s.right);
             }
         m.rate = uint32_t(std::lround(sr_)); m.loop = L_; m.bars = bars_; m.part = part_; m.song = song_;
         for (int i = 0; i < kSteps; ++i) { m.stepPart[i] = steps_[i].part; m.stepReps[i] = steps_[i].reps; }
@@ -773,17 +778,19 @@ public:
     // touches while it is held, and blocks they hold a reference to (their buffers', their ops' deltas), which the audio
     // thread never writes or frees meanwhile: a write copies a shared block first, a delta held is complete. It writes no
     // refcount or free list; its delta cursors are its own, and get()'s cache is the snapshot buffer's.
-    void readSnapshot(int p, int t, uint32_t from, float* dst, uint32_t n) const {
+    // side 1: the right side (a track without one: its audio, which plays on both).
+    void readSnapshot(int p, int t, uint32_t from, float* dst, uint32_t n, int side = 0) const {
         const Track& tr = snap_[p][t];
         const uint32_t len = tr.len;
+        const TrackBuf& b = side && tr.right ? tr.bufR : tr.buf;
         DeltaCursor c[kOpSlots];
         uint32_t i = (len - tr.phase + from % len) % len;
         for (uint32_t k = 0; k < n; ++k) {
-            float v = tr.buf.get(pool_, i);
+            float v = b.get(pool_, i);
             for (uint32_t j = 0; j < tr.nOps; ++j) {      // what each op still owes at i, added as commit() adds it
                 const Op& op = tr.ops[j];
                 if ((i + len - op.at) % len >= op.len - op.done) continue;
-                if (op.fold) v += tr.buf.get(pool_, i + len);
+                if (op.fold) v += b.get(pool_, i + len);
                 else {
                     const uint32_t off = (i + len - op.d.start()) % len;
                     if (off < op.d.length()) v += op.sign * op.d.read(pool_, c[j], off);
@@ -802,8 +809,11 @@ public:
     // Every part empty, L unset, running (a failed load ends here). Unlike Clear All, which goes to A (Song on: step 1's
     // part), the current part stays (a queued part, or Song on: step 1's, is taken).
     void importBegin() { reset(); }
-    bool importTrack(int p, int t, uint32_t from, const float* src, uint32_t n) {   // false: the pool refused
-        TrackBuf& b = parts_[p][t].buf;
+    // side 1: the track's right side (it then keeps one).
+    bool importTrack(int p, int t, uint32_t from, const float* src, uint32_t n, int side = 0) {   // false: the pool refused
+        Track& tr = parts_[p][t];
+        if (side) tr.right = true;
+        TrackBuf& b = side ? tr.bufR : tr.buf;
         const bool file = p == part_ && t == 0;           // a file's raw take: its peaks (a piece's: harmless)
         for (uint32_t i = 0; i < n; ++i) {
             float* s = b.at(pool_, from + i);
@@ -952,6 +962,8 @@ private:
     };
     struct Track {
         TrackBuf buf;                    // the base, plus every layer still in the undo stack
+        TrackBuf bufR;                   // the right side, while right: laid out as buf (same cycle, origin, ops)
+        bool right = false;              // bufR is the track's right side; else buf plays on both sides
         Layer* layers = nullptr;         // [0, undoTop) undo stack, [undoTop, redoTop) redo stack, top at undoTop
         uint32_t undoTop = 0, redoTop = 0;
         uint32_t baked = 0;              // dubs left in buf without a layer (evicted, or not stored): layerCount() keeps them
@@ -1123,7 +1135,7 @@ private:
         }
         for (Track& tr : cur()) {
             tr.xpos = tr.pos;
-            for (uint32_t k = 0; tr.len && k < fadeOut_; ++k) { commit(tr); if (++tr.pos == tr.len) tr.pos = 0; }
+            for (uint32_t k = 0; tr.len && k < fadeOut_; ++k) { float adjR; commit(tr, adjR); if (++tr.pos == tr.len) tr.pos = 0; }
             tr.pos = tr.xpos;                            // the ops keep their place: a later playhead skips what's done
         }
         toTop();
@@ -1135,7 +1147,8 @@ private:
         float oldL = 0.0f, oldR = 0.0f;
         for (Track& tr : cur()) {
             const float v = tr.gain.v * tr.buf.get(pool_, tr.xpos);
-            oldL += v * tr.pl.v; oldR += v * tr.pr.v;
+            const float vr = tr.right ? tr.gain.v * tr.bufR.get(pool_, tr.xpos) : v;
+            oldL += v * tr.pl.v; oldR += vr * tr.pr.v;
             if (++tr.xpos == tr.len) tr.xpos = 0;
         }
         wetL = (1.0f - g) * wetL + g * oldL;
@@ -1421,11 +1434,18 @@ private:
     // Commits the pending ops that owe the playhead (see commit(); with none, no call), then reads it through the track's
     // gain. An empty track whose ramp-out has ended is no longer heard (its gain also mutes a retrigger's old read, and it
     // has no writer): its ops and blocks go, the cycle with them. A base undone for redo stays.
-    float play(Track& tr) {
-        const float adj = tr.nOps ? commit(tr) : 0.0f;
+    // vr: the right side (the same for a track without one).
+    float play(Track& tr, float& vr) {
+        float adjR = 0.0f;
+        const float adj = tr.nOps ? commit(tr, adjR) : 0.0f;
         const float g = tr.gain.next(target(tr), ramp_);
-        if (__builtin_expect(g != 0.0f, 1)) return g * (tr.buf.get(pool_, tr.pos) + adj);
+        if (__builtin_expect(g != 0.0f, 1)) {
+            const float v = g * (tr.buf.get(pool_, tr.pos) + adj);
+            vr = tr.right ? g * (tr.bufR.get(pool_, tr.pos) + adjR) : v;
+            return v;
+        }
         if (tr.len && tr.state == TrackState::Empty && !tr.baseUndone) drop(tr);
+        vr = 0.0f;
         return 0.0f;
     }
     // Per sample while a switch's outgoing part finishes (see switchPart()): it ramps out, its pending ops and punch-out
@@ -1434,11 +1454,13 @@ private:
     void finishOut(float x, float& used, float& wetL, float& wetR) {   // adds to wetL, wetR, each track on its side
         bool busy = false;
         for (Track& tr : parts_[out_]) {
-            const float adj = commit(tr);
+            float adjR = 0.0f;
+            const float adj = commit(tr, adjR);
             const float g = tr.gain.next(0.0f, fadeIn_);     // under the new part's fade-in (see switchPart())
             if (g != 0.0f) {
                 const float v = g * (tr.buf.get(pool_, tr.pos) + adj);
-                wetL += v * tr.pl.v; wetR += v * tr.pr.v;
+                const float vr = tr.right ? g * (tr.bufR.get(pool_, tr.pos) + adjR) : v;
+                wetL += v * tr.pl.v; wetR += vr * tr.pr.v;
             }
             used += writeOut(tr, x);
             if (tr.len && ++tr.pos == tr.len) tr.pos = 0;
@@ -1449,13 +1471,15 @@ private:
     // Applies the pending ops that owe the playhead. Returns what holds back their change during their ramp.
     // A recording onto the loop reads ahead of its writer: silence, as its buffer started empty (startDub()).
     // Out of line, like writeOut(): rare, and kept out of the unrolled per-sample loops.
-    [[gnu::noinline]] float commit(Track& tr) {
+    // adjR: the right side's hold-back.
+    [[gnu::noinline]] float commit(Track& tr, float& adjR) {
         float adj = 0.0f;                                // holds back the ops' change during their ramp
         for (uint32_t k = 0; k < tr.nOps;) {
             Op& op = tr.ops[k];
             if (op.at != tr.pos) { ++k; continue; }      // a split part waiting for its stretch
             if (op.fold) {
                 if (float* s = sample(tr, tr.pos)) *s += tr.buf.get(pool_, tr.pos + tr.len);
+                if (tr.right) if (float* s = sample(tr, tr.bufR, tr.pos)) *s += tr.bufR.get(pool_, tr.pos + tr.len);
             } else {
                 const uint32_t off = (tr.pos + tr.len - op.d.start()) % tr.len;
                 if (off < op.d.length()) {
@@ -1467,6 +1491,7 @@ private:
             if (++op.at == tr.len) op.at = 0;
             if (++op.done == op.len) endOp(tr, k); else ++k;
         }
+        (void)adjR;                                      // the right deltas' hold-back: none yet
         return adj;
     }
 
@@ -1509,13 +1534,14 @@ private:
 
     // Sample i of tr's buffer, writable (see TrackBuf::at). Loops win over undo: a full pool gives up an undone base,
     // then undo layers for it (evict()). nullptr when none is left to give up: memory full (memoryFull()).
-    float* sample(Track& tr, uint32_t i) {
-        float* s = tr.buf.at(pool_, i);
-        return s ? s : makeRoom(tr, i);
+    float* sample(Track& tr, uint32_t i) { return sample(tr, tr.buf, i); }
+    float* sample(Track& tr, TrackBuf& b, uint32_t i) {  // b: tr.buf or tr.bufR
+        float* s = b.at(pool_, i);
+        return s ? s : makeRoom(tr, b, i);
     }
-    [[gnu::noinline]] float* makeRoom(Track& tr, uint32_t i) {   // out of line: sample() runs per sample written
+    [[gnu::noinline]] float* makeRoom(Track& tr, TrackBuf& b, uint32_t i) {   // out of line: sample() runs per sample written
         float* s = nullptr;
-        while (!s && (dropRaw() || dropUndoneBase(tr) || evict())) s = tr.buf.at(pool_, i);
+        while (!s && (dropRaw() || dropUndoneBase(tr) || evict())) s = b.at(pool_, i);
         return s;
     }
     // R3: an undone base is redo only, the oldest redo entry: a refused loop write gives it up whole (its redo layers
@@ -1610,8 +1636,14 @@ private:
         for (uint32_t k = 0; k < tr.nOps; ++k) if (tr.ops[k].owns) tr.ops[k].d.release(pool_);
         tr.nOps = 0;
         tr.buf.clear(pool_);
+        tr.bufR.clear(pool_);
+        tr.right = false;
     }
-    void drop(Track& tr) { wipe(tr); tr.len = tr.pos = tr.phase = 0; tr.buf.setOrigin(0); }   // wipe, and no cycle left
+    void drop(Track& tr) {                               // wipe, and no cycle left
+        wipe(tr);
+        tr.len = tr.pos = tr.phase = 0;
+        tr.buf.setOrigin(0); tr.bufR.setOrigin(0);
+    }
 
     // layer >= 0: d is that layer's delta; -1: the op owns d.
     // ponytail: an op lasts one pass of its track, up to 5 min on a long one, and holds its slot that long: presses past
@@ -1653,8 +1685,10 @@ private:
         std::copy(tr.ops + k + 1, tr.ops + tr.nOps, tr.ops + k);   // keep start order
         --tr.nOps;
         // A fold op's last part: the overshoot is in, nothing past len is read again, its blocks go back
-        if (fold && std::none_of(tr.ops, tr.ops + tr.nOps, [](const Op& o) { return o.fold; }))
+        if (fold && std::none_of(tr.ops, tr.ops + tr.nOps, [](const Op& o) { return o.fold; })) {
             tr.buf.zeroFrom(pool_, tr.len);
+            if (tr.right) tr.bufR.zeroFrom(pool_, tr.len);
+        }
     }
 
     // The stop's end: every playhead goes to the top (see toTop()). A switch's outgoing part freezes (its fades ended
@@ -1769,6 +1803,7 @@ private:
         if (!audio || s.state == TrackState::Empty) return;
         drop(d);                                         // a base kept for redo goes: the part counted as empty
         d.buf.shareFrom(pool_, s.buf);
+        if ((d.right = s.right)) d.bufR.shareFrom(pool_, s.bufR);
         d.state = TrackState::Playing;
         d.len = s.len; d.pos = s.pos; d.phase = s.phase;
         for (uint32_t k = 0; k < s.nOps; ++k) {
@@ -1865,11 +1900,12 @@ private:
         pvLeft_ = len;
         pvIn_ = 0;
     }
-    float preview() {
+    float preview(float& vr) {                           // vr: the right side
         const Track& tr = cur()[trim_.track];
         const float in = pvIn_ < fadeIn_ ? float(pvIn_++) / float(fadeIn_) : 1.0f;
         const float out = pvLeft_ < fadeIn_ ? float(pvLeft_) / float(fadeIn_) : 1.0f;
-        const float v = target(tr) * std::min(in, out) * tr.buf.get(pool_, pvPos_);
+        const float g = target(tr) * std::min(in, out), v = g * tr.buf.get(pool_, pvPos_);
+        vr = tr.right ? g * tr.bufR.get(pool_, pvPos_) : v;
         if (++pvPos_ == tr.len) pvPos_ = 0;
         --pvLeft_;
         return v;
