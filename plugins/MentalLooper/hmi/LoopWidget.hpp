@@ -19,6 +19,7 @@ struct WidgetView {
     int songStep, songLength;              // the song's playing step (-1: not playing) and its length
     bool memoryFull;                       // the pool is full: FULL takes the state text's place
     bool loading;                          // a piece loads: LOAD takes the state text's place, FULL's too
+    bool stereo[kTracks];                  // the track keeps a right side: "- -" above its mark (tall layout)
 };
 
 // The bar's source: a long track fills by its own length; otherwise by the loop (or the base phase while recording
@@ -103,6 +104,9 @@ inline size_t renderLoopWidget(const WidgetView& v, uint16_t w, uint16_t h, uint
                 drawMark(x, frameY + 1, v.on[i] ? kMarkPlay : kMarkStop);
             else if (v.blinkOn) drawMark(x, frameY + 1, kMarkDisc);   // recording / overdubbing: blinking disc
             if (counts && v.layers[i]) drawCount(bits, w, x, frameY + 10, v.layers[i]);
+            // Stereo: "- -" on the free row above the frame (the gap under the state text), clear of the counts
+            if (v.stereo[i] && s != TrackState::Empty)
+                for (int c : {1, 2, 4, 5}) setPixel(bits, w, x + c, frameY - 1);
         }
     }
 

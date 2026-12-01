@@ -670,6 +670,38 @@ static void trimWidgetDraws()                                        // the wave
     CHECK(litIn(b, 128, 50, 0, 51, 28) <= 2);                       // over a full bar: a gap
 }
 
+// Stereo tracks: a mark in their own cell only (tall layout); mono views draw exactly as without the field.
+static ouro::WidgetView playingView()
+{
+    auto v = view(); v.loopLength = 1000; v.position = 500;
+    for (int t = 0; t < ouro::kTracks; ++t) { v.state[t] = TrackState::Playing; v.layers[t] = 1; }
+    return v;
+}
+static void stereoMarkStaysInItsCell()
+{
+    auto mono = playingView(), st = playingView(); st.stereo[2] = true;
+    uint8_t a[1024], b[1024];
+    for (int h : {27, 33, 37}) {
+        ouro::renderLoopWidget(mono, 40, uint16_t(h), a); ouro::renderLoopWidget(st, 40, uint16_t(h), b);
+        int inside = 0, outside = 0;
+        for (int y = 0; y < h; ++y) for (int x = 0; x < 40; ++x)
+            if (px(a, 40, x, y) != px(b, 40, x, y)) ++(x >= 20 && x < 30 ? inside : outside);
+        CHECK(inside > 0 && outside == 0);
+    }
+}
+static void stereoMarkLeavesTheSelectedFrameAndCountWhole()
+{
+    auto mono = playingView(), st = playingView(); st.stereo[0] = true;   // track 0 selected
+    uint8_t a[1024], b[1024]; ouro::renderLoopWidget(mono, 40, 37, a); ouro::renderLoopWidget(st, 40, 37, b);
+    for (int y = 0; y < 37; ++y) for (int x = 0; x < 10; ++x) CHECK(!px(a, 40, x, y) || px(b, 40, x, y));   // only adds
+}
+static void shortLayoutHasNoMark()
+{
+    auto mono = playingView(), st = playingView(); for (bool& s : st.stereo) s = true;
+    uint8_t a[1024], b[1024]; ouro::renderLoopWidget(mono, 40, 20, a); ouro::renderLoopWidget(st, 40, 20, b);
+    CHECK(std::memcmp(a, b, 5 * 20) == 0);
+}
+
 int main()
 {
     trimWidgetDraws(); fileNamesDraw();
@@ -679,6 +711,7 @@ int main()
     countsUnderTheirMarks(); countsAbove99Show99(); countRowsDontOverlap(); noCountsWhenShort();
     longTrackBarHasPassTicks(); crowdedTicksAreLeftOut(); recordingShowsPassesSoFar(); passMarksStayInsideTheBar(); passDotsStopAt18();
     emptyTrackShowsTheLoopNotItsOldLength();
+    stereoMarkStaysInItsCell(); stereoMarkLeavesTheSelectedFrameAndCountWhole(); shortLayoutHasNoMark();
     loopWidgetShowsPartQueuedSongAndFull(); songWidgetDrawsEachStepsLabel(); songWidgetMarksPlayingAndEdited();
     songWidgetDrawsNothingBehindTheEnd(); songWidgetNarrowStaysInItsBuffer();
     newGlyphsDrawAndDiffer(); piecesWidgetLayout(); piecesWidgetLoadedAndStatusFit(); piecesWidgetSmallAreas(); loopWidgetShowsLoad();
