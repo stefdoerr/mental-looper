@@ -354,10 +354,58 @@ static void notAWavAndAStaleListFailWithReasons() {
     w.startFileLoad(w.listGeneration() + 1, 1);
     CHECK(finish(r, w) == Result::ListChanged);
 }
+// Stereo: a stereo track saves as a 2-channel WAV and loads back stereo; a stereo piece budgets both sides.
+static void importStereoPiece(Rig& r, uint32_t len, int tracks) {   // tracks 0.. of part A, each stereo
+    std::vector<float> l = sine(220, 0.1f, len), rr = sine(330, 0.1f, len);
+    PieceMeta m; m.rate = 48000; m.loop = len;
+    r.lp.importBegin();
+    for (int t = 0; t < tracks; ++t) {
+        CHECK(r.lp.importTrack(0, t, 0, l.data(), len) && r.lp.importTrack(0, t, 0, rr.data(), len, 1));
+        m.track[0][t] = PieceTrack(len, 0.0f, true, 0.0f, true);
+    }
+    r.lp.importEnd(m);
+}
+static void stereoTrackSavesAndLoads() {
+    const std::string root = tmpRoot();
+    Rig a; importStereoPiece(a, 24000, 1);
+    { PieceWorker w(a.lp, root); CHECK(save(a, w, 5) == Result::Saved); }
+    WavReader rd; CHECK(rd.open(slotDir(root, 5) + "/A1.wav") && rd.channels() == 2 && rd.frames() == 24000);
+    Rig b; PieceWorker w(b.lp, root);
+    w.startLoad(5);
+    CHECK(finish(b, w) == Result::Loaded && b.lp.isStereo(0));
+    PieceMeta m; CHECK(b.lp.takeSnapshot(m) && m.track[0][0].stereo);
+    std::vector<float> got(24000); b.lp.readSnapshot(0, 0, 0, got.data(), 24000, 1);
+    CHECK(maxAbsDiff(got, sine(330, 0.1f, 24000)) == 0.0f);
+    b.lp.dropSnapshot();
+    removeTree(root);
+}
+static void stereoPieceBudgetsBothSides() {          // Review Focus 4: 2 stereo tracks x 40 blocks = 160 > 120
+    const std::string root = tmpRoot();
+    { Rig big; importStereoPiece(big, 40 * 4096, 2); PieceWorker w(big.lp, root); CHECK(save(big, w, 2) == Result::Saved); }
+    Rig small(48000.0, 128, size_t(120) * 4096 * 4);
+    PieceWorker w(small.lp, root);
+    w.startLoad(2);
+    bool asked = false;
+    CHECK(finish(small, w, &asked) == Result::TooBig && !asked && small.lp.empty());
+    removeTree(root);
+}
+static void stereoFilesLoadStereoUnlessTheirChannelsMatch() {
+    const std::string t = tmpRoot(), root = filesRoot(t);
+    writeTestWav(t + "/Audio Loops/a.wav", kPcm, 16, 2, 48000, 48000,
+                 [](uint32_t i, int c) { return 0.3 * std::sin(2.0 * M_PI * (c ? 330.0 : 220.0) * i / 48000.0); });
+    writeTestWav(t + "/Audio Loops/b.wav", kPcm, 16, 2, 48000, 48000,
+                 [](uint32_t i, int) { return 0.3 * std::sin(2.0 * M_PI * 220.0 * i / 48000.0); });
+    for (int k = 1; k <= 2; ++k) {
+        Rig r; PieceWorker w(r.lp, root);
+        CHECK(listed(w, 2)); w.startFileLoad(w.listGeneration(), k);
+        CHECK(finish(r, w) == Result::FileLoaded && r.lp.isStereo(0) == (k == 1));
+    }
+}
 
 int main() {
     fileLoadsThroughTheWorker(); importFailsCleanlyWhenThePoolRefuses(); longFileLoadsItsFirstFiveMinutes();
-    notAWavAndAStaleListFailWithReasons();
+    notAWavAndAStaleListFailWithReasons(); stereoTrackSavesAndLoads(); stereoPieceBudgetsBothSides();
+    stereoFilesLoadStereoUnlessTheirChannelsMatch();
     saveWritesTheSlot(); saveWhilePlayingChangesNothingHeard(); cancelLeavesTheSlot(); refusalCancelsTheSave();
     saveToAReadOnlyRootFails(); loadRestoresThePiece(); loadChecksBeforeTouching(); tooBigLeavesTheEngine();
     haltStopsASave(); haltEndsALoadWaitingForTheEngine(); noRootDoesNothing(); idleRescanSeesTheFileManager();

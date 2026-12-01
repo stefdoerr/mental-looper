@@ -166,13 +166,18 @@ private:
             for (int t = 0; t < kTracks; ++t) {
                 const uint32_t len = job_.track[p][t].len;
                 if (!len) continue;
+                const bool stereo = job_.track[p][t].stereo;
                 WavWriter w;
-                if (!w.open(dir + "/" + trackName(p, t) + ".wav", job_.rate)) return saveResult(errFromErrno());
+                if (!w.open(dir + "/" + trackName(p, t) + ".wav", job_.rate, stereo ? 2 : 1)) return saveResult(errFromErrno());
                 for (uint32_t i = 0; i < len; i += kChunk) {
                     if (saveStopped()) return Result::Cancelled;
                     const uint32_t n = std::min(len - i, uint32_t(kChunk));
                     engine_.readSnapshot(p, t, i, buf_, n);
-                    const Err e = w.write(buf_, n);
+                    if (stereo) {
+                        engine_.readSnapshot(p, t, i, bufR_, n, 1);
+                        for (uint32_t k = 0; k < n; ++k) { two_[2 * k] = buf_[k]; two_[2 * k + 1] = bufR_[k]; }
+                    }
+                    const Err e = w.write(stereo ? two_ : buf_, n);
                     if (e != Err::None) return saveResult(e);
                 }
                 const Err e = w.close();
@@ -206,6 +211,7 @@ private:
                 if (len > maxLen_) return Result::LoadError;   // before blocksFor(), which it could overflow
                 if (len && (!wav[p][t].open(dir + "/" + trackName(p, t) + ".wav") || wav[p][t].rate() != m.rate ||
                             wav[p][t].frames() != len)) return Result::LoadError;
+                m.track[p][t].stereo = len && wav[p][t].channels() == 2;   // the WAV says it (before blocksFor)
                 total += len;
             }
         if (!total) return Result::LoadError;   // no audio (L 0 would divide by zero at the restart): not a piece
@@ -217,8 +223,12 @@ private:
             for (int t = 0; t < kTracks; ++t)
                 for (uint32_t i = 0, len = m.track[p][t].len; i < len; i += kChunk) {
                     const uint32_t n = std::min(len - i, uint32_t(kChunk));
-                    const bool halted = halt_.load(std::memory_order_relaxed);
-                    if (halted || !wav[p][t].read(buf_, n) || !engine_.importTrack(p, t, i, buf_, n)) {
+                    const bool halted = halt_.load(std::memory_order_relaxed), stereo = m.track[p][t].stereo;
+                    bool ok = !halted && wav[p][t].read(stereo ? two_ : buf_, n);
+                    if (ok && stereo)
+                        for (uint32_t k = 0; k < n; ++k) { buf_[k] = two_[2 * k]; bufR_[k] = two_[2 * k + 1]; }
+                    ok = ok && engine_.importTrack(p, t, i, buf_, n) && (!stereo || engine_.importTrack(p, t, i, bufR_, n, 1));
+                    if (!ok) {
                         engine_.importBegin();   // every part empty
                         return halted ? Result::Cancelled : Result::LoadError;
                     }
@@ -235,20 +245,29 @@ private:
             return Result::ListChanged;
         WavDecoder wav;
         if (!wav.open(paths_[size_t(fileIndex_ - 1)])) return Result::NotAudio;
-        Resampler rs;
+        Resampler rs, rsR;                        // left, right: the same input counts, so the same output counts
         rs.reset(wav.rate(), rate_);
+        rsR.reset(wav.rate(), rate_);
         const double total = double(wav.frames()) * rate_ / wav.rate();   // 0: streamed, no progress
-        std::vector<float> out(size_t(kChunk) * (rate_ / std::max(1u, wav.rate()) + 2) + 64);
+        std::vector<float> out(size_t(kChunk) * (rate_ / std::max(1u, wav.rate()) + 2) + 64), outR(out.size());
+        const bool two = wav.channels() == 2;     // only a 2-channel file imports a right side (others load as mono)
+        bool sil = true, same = true;             // mono unless the right side has a sound of its own (as a take)
         if (!borrowEngine()) return Result::Cancelled;
         engine_.importBegin();
         const int part = engine_.part();
         uint32_t at = 0;
         for (bool end = false; !end && at < maxLen_;) {
-            const uint32_t n = wav.read(buf_, kChunk);
+            const uint32_t n = wav.read2(buf_, bufR_, kChunk);
             uint32_t k = n ? rs.process(buf_, n, out.data(), uint32_t(out.size())) : rs.flush(out.data(), uint32_t(out.size()));
+            const uint32_t kR = n ? rsR.process(bufR_, n, outR.data(), uint32_t(outR.size())) : rsR.flush(outR.data(), uint32_t(outR.size()));
             end = n == 0;
-            k = std::min(k, maxLen_ - at);
-            if (halt_.load(std::memory_order_relaxed) || (k && !engine_.importTrack(part, 0, at, out.data(), k))) {
+            k = std::min(std::min(k, kR), maxLen_ - at);
+            for (uint32_t i = 0; two && i < k; ++i) {
+                sil = sil && std::fabs(outR[i]) <= kSilenceFloor;
+                same = same && std::fabs(outR[i] - out[i]) <= kSilenceFloor;
+            }
+            if (halt_.load(std::memory_order_relaxed) ||
+                (k && !(engine_.importTrack(part, 0, at, out.data(), k) && (!two || engine_.importTrack(part, 0, at, outR.data(), k, 1))))) {
                 const bool halted = halt_.load(std::memory_order_relaxed);
                 engine_.importBegin();
                 return halted ? Result::Cancelled : Result::LoadError;
@@ -257,7 +276,7 @@ private:
             if (total > 0.0) progress_.store(float(std::min(1.0, at / total)), std::memory_order_relaxed);
         }
         if (at < engine_.minLoopLength()) { engine_.importBegin(); return Result::NotAudio; }   // too short to loop
-        engine_.importFileEnd(at);
+        engine_.importFileEnd(at, two && !(sil || same));
         progress_.store(1.0f, std::memory_order_relaxed);
         return Result::FileLoaded;
     }
@@ -295,7 +314,7 @@ private:
     std::atomic<uint32_t> gen_{0};
     std::atomic<bool> rescanFiles_{false};
     PieceMeta loaded_;
-    float buf_[kChunk];
+    float buf_[kChunk], bufR_[kChunk], two_[2 * kChunk];   // a chunk's left, right, and both interleaved
 };
 
 } }

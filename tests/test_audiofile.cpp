@@ -111,9 +111,22 @@ static void absurdHeadersAreRefused() {
     writeTestWav(p, kFloat, 64, 64, 48000, 10, [](uint32_t, int) { return 0.0; });      // 64 channels
     WavDecoder b; CHECK(!b.open(p));
 }
+static void read2SplitsTheChannels() {
+    const std::string dir = tmpDir();
+    writeTestWav(dir + "/s.wav", kPcm, 16, 2, 48000, 1000, [](uint32_t f, int c) { return c ? -0.25 : 0.5 * (f % 2); });
+    writeTestWav(dir + "/m.wav", kPcm, 16, 1, 48000, 1000, [](uint32_t f, int) { return 0.5 * (f % 2); });
+    writeTestWav(dir + "/q.wav", kPcm, 16, 4, 48000, 1000, [](uint32_t, int c) { return 0.125 * c; });
+    float l[1000], r[1000];
+    WavDecoder s; CHECK(s.open(dir + "/s.wav") && s.read2(l, r, 1000) == 1000);
+    CHECK(l[1] == 0.5f && l[2] == 0.0f && r[1] == -0.25f && r[2] == -0.25f);
+    WavDecoder m; CHECK(m.open(dir + "/m.wav") && m.read2(l, r, 1000) == 1000);
+    CHECK(l[1] == 0.5f && std::memcmp(l, r, sizeof l) == 0);
+    WavDecoder q; CHECK(q.open(dir + "/q.wav") && q.read2(l, r, 1000) == 1000);
+    CHECK(std::fabs(l[7] - 0.1875f) < 1e-4f && l[7] == r[7]);   // (0 + 0.125 + 0.25 + 0.375) / 4
+}
 
 int main() {
     readsEveryFormatToTheSameSamples(); streamedDataSizeReadsToEof(); junkAndTruncatedFilesFailCleanly();
-    resamples44100To48000Cleanly(); listSkipsTheSlotsAndSorts(); absurdHeadersAreRefused();
+    resamples44100To48000Cleanly(); listSkipsTheSlotsAndSorts(); absurdHeadersAreRefused(); read2SplitsTheChannels();
     REPORT();
 }

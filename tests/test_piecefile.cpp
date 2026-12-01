@@ -39,7 +39,8 @@ static void wavRoundTripIsExact() {
 static void wavReaderRejectsOtherFormats() {
     std::string root = tmpRoot(), p = root + "/b.wav"; WavReader r;
     put(p, wavBytes(1, 1, 16, 8, 8, false)); CHECK(!r.open(p));
-    put(p, wavBytes(3, 2, 32, 16, 16, false)); CHECK(!r.open(p));
+    put(p, wavBytes(3, 3, 32, 24, 24, false)); CHECK(!r.open(p));                    // ours are 1 or 2 channels
+    put(p, wavBytes(3, 2, 32, 16, 16, false)); CHECK(r.open(p) && r.channels() == 2 && r.frames() == 2);
     put(p, wavBytes(3, 1, 32, 16, 8, false)); CHECK(!r.open(p));
     put(p, wavBytes(3, 1, 32, 8, 8, false)); CHECK(r.open(p) && r.frames() == 2);
     removeTree(root);
@@ -116,10 +117,32 @@ static void blocksForCountsWholeBlocks() {
     PieceMeta m; m.track[0][0].len = 4096; m.track[0][1].len = 4097; m.track[2][3].len = 0;
     CHECK(blocksFor(m) == 3);
 }
+static void stereoWavRoundTrips() {                 // 2 channels, interleaved, exact
+    std::string root = tmpRoot(), p = root + "/s.wav";
+    std::vector<float> x(10000);
+    for (uint32_t i = 0; i < 5000; ++i) { x[2 * i] = float(i) * 1e-4f; x[2 * i + 1] = -float(i) * 2e-4f; }
+    WavWriter w; CHECK(w.open(p, 48000, 2));
+    CHECK(w.write(x.data(), 2000) == Err::None && w.write(x.data() + 4000, 3000) == Err::None && w.close() == Err::None);
+    WavReader r; CHECK(r.open(p) && r.rate() == 48000 && r.channels() == 2 && r.frames() == 5000);
+    std::vector<float> y(10000); CHECK(r.read(y.data(), 5000));
+    CHECK(std::memcmp(x.data(), y.data(), 10000 * sizeof(float)) == 0);
+    removeTree(root);
+}
+static void monoWavStillOneChannel() {
+    std::string root = tmpRoot(), p = root + "/m.wav";
+    std::vector<float> x = sine(220, 0.3f, 1000);
+    WavWriter w; CHECK(w.open(p, 48000) && w.write(x.data(), 1000) == Err::None && w.close() == Err::None);
+    WavReader r; CHECK(r.open(p) && r.channels() == 1 && r.frames() == 1000);
+    removeTree(root);
+}
+static void blocksForCountsStereoTwice() {
+    PieceMeta m; m.track[0][0] = PieceTrack(4096, 0.0f, true, 0.0f, true); m.track[0][1].len = 4097;
+    CHECK(blocksFor(m) == 4);
+}
 
 int main() {
     wavRoundTripIsExact(); wavReaderRejectsOtherFormats(); wavReaderSkipsUnknownChunks();
     pieceTextRoundTrip(); parsePieceRejects(); oldTrackLinesLoadCentred(); recoverSlotsAfterACrash(); commitReplacesAtomically();
-    blocksForCountsWholeBlocks();
+    blocksForCountsWholeBlocks(); stereoWavRoundTrips(); monoWavStillOneChannel(); blocksForCountsStereoTwice();
     REPORT();
 }

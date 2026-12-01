@@ -1,5 +1,5 @@
 #pragma once
-// Users' audio files for loading into an empty session (trim design, "Loading a file"): any common WAV read as mono
+// Users' audio files for loading into an empty session (trim design, "Loading a file"): any common WAV read as stereo or
 // float, and a resampler to the session's rate. Worker thread only (file I/O, allocation). POSIX; on Windows open()
 // fails, as for saved pieces.
 #include <algorithm>
@@ -17,7 +17,8 @@
 namespace ouro { namespace pieces {
 
 // A RIFF/WAVE file: PCM 8 (unsigned), 16, 24 or 32 bit, or IEEE float 32 or 64 bit, also as WAVE_FORMAT_EXTENSIBLE;
-// any number of channels, averaged to mono. Chunks before and between are skipped (word-aligned). A data size of 0
+// any number of channels: read() averages them to mono; read2() gives left and right (mono: the same on both; more
+// than two: the average on both). Chunks before and between are skipped (word-aligned). A data size of 0
 // or 0xFFFFFFFF (a file written as a stream) or past the file's end reads to the end; a last partial frame is dropped.
 class WavDecoder {
 public:
@@ -68,8 +69,28 @@ public:
     uint64_t frames() const { return frames_; }   // 0 while unknown (streamed): read to the end
 
     uint32_t read(float* mono, uint32_t n) {      // frames read (the channels averaged); 0 at the end
+        const uint32_t frames = fill(n);
+        const float k = ch_ ? 1.0f / float(ch_) : 0.0f;
+        const unsigned char* p = buf_.data();
+        for (uint32_t i = 0; i < frames; ++i) {
+            float sum = 0.0f;
+            for (uint32_t c = 0; c < ch_; ++c, p += bits_ / 8) sum += sample(p);
+            mono[i] = sum * k;
+        }
+        return frames;
+    }
+    uint32_t read2(float* l, float* r, uint32_t n) {   // frames read; 0 at the end
+        if (ch_ != 2) { const uint32_t k = read(l, n); std::copy(l, l + k, r); return k; }
+        const uint32_t frames = fill(n), b = bits_ / 8;
+        const unsigned char* p = buf_.data();
+        for (uint32_t i = 0; i < frames; ++i, p += 2 * b) { l[i] = sample(p); r[i] = sample(p + b); }
+        return frames;
+    }
+
+private:
+    uint32_t fill(uint32_t n) {                   // up to n frames' bytes into buf_; frames there
 #ifdef _WIN32
-        (void)mono; (void)n; return 0;
+        (void)n; return 0;
 #else
         if (fd_ < 0 || !n) return 0;
         uint64_t want = uint64_t(n) * block_;
@@ -84,18 +105,10 @@ public:
         const uint32_t frames = uint32_t(got / block_);
         if (left_ != UINT64_MAX) left_ -= got;
         if (got < want) left_ = 0;                             // the file's end
-        const float k = 1.0f / float(ch_);
-        const unsigned char* p = buf_.data();
-        for (uint32_t i = 0; i < frames; ++i) {
-            float sum = 0.0f;
-            for (uint32_t c = 0; c < ch_; ++c, p += bits_ / 8) sum += sample(p);
-            mono[i] = sum * k;
-        }
         return frames;
 #endif
     }
 
-private:
     float sample(const unsigned char* p) const {
         if (tag_ == 3) {
             if (bits_ == 32) { float f; uint32_t u = get32(p); memcpy(&f, &u, 4); return f; }

@@ -1,5 +1,5 @@
 #pragma once
-// Saved pieces on disk: float32 mono WAV files, piece.txt, and slot folders "01".."16" with atomic replace.
+// Saved pieces on disk: float32 WAV files (mono, or stereo for a track with a right side), piece.txt, and slot folders "01".."16" with atomic replace.
 // POSIX only; on Windows (desktop build) pieces are unavailable and everything returns an error/empty value.
 #include <cerrno>
 #include <cstdint>
@@ -75,7 +75,8 @@ inline std::string trackName(int part, int track) {
     return std::string(1, char('A' + part)) + char('1' + track);
 }
 
-// 44-byte header (RIFF/WAVE, "fmt " 16 bytes: IEEE float, mono, 32 bit, "data"), then the samples.
+// 44-byte header (RIFF/WAVE, "fmt " 16 bytes: IEEE float, 1 or 2 channels, 32 bit, "data"), then the samples
+// (stereo: interleaved left, right).
 class WavWriter {
 public:
     WavWriter() {}
@@ -86,27 +87,28 @@ public:
         if (fd_ >= 0) ::close(fd_);
 #endif
     }
-    bool open(const std::string& path, uint32_t rate) {
+    bool open(const std::string& path, uint32_t rate, uint16_t channels = 1) {
 #ifdef _WIN32
-        (void)path; (void)rate; return false;
+        (void)path; (void)rate; (void)channels; return false;
 #else
         fd_ = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
         if (fd_ < 0) return false;
         frames_ = 0;
+        ch_ = channels;
         unsigned char h[44] = {};
         memcpy(h, "RIFF", 4); memcpy(h + 8, "WAVEfmt ", 8); put32(h + 16, 16);
-        put16(h + 20, 3); put16(h + 22, 1); put32(h + 24, rate); put32(h + 28, rate * 4);
-        put16(h + 32, 4); put16(h + 34, 32); memcpy(h + 36, "data", 4);   // sizes patched by close()
+        put16(h + 20, 3); put16(h + 22, ch_); put32(h + 24, rate); put32(h + 28, rate * 4 * ch_);
+        put16(h + 32, uint16_t(4 * ch_)); put16(h + 34, 32); memcpy(h + 36, "data", 4);   // sizes patched by close()
         if (!writeAll(fd_, h, sizeof h)) { ::close(fd_); fd_ = -1; return false; }
         return true;
 #endif
     }
-    Err write(const float* s, uint32_t n) {
+    Err write(const float* s, uint32_t n) {      // n frames (stereo: 2n samples, interleaved)
 #ifdef _WIN32
         (void)s; (void)n; return Err::Io;
 #else
         if (fd_ < 0) return Err::Io;
-        if (!writeAll(fd_, s, size_t(n) * 4)) return errFromErrno();
+        if (!writeAll(fd_, s, size_t(n) * 4 * ch_)) return errFromErrno();
         frames_ += n;
         return Err::None;
 #endif
@@ -117,9 +119,9 @@ public:
 #else
         if (fd_ < 0) return Err::Io;
         unsigned char a[4]; Err e = Err::None;
-        put32(a, 36 + frames_ * 4);
+        put32(a, 36 + frames_ * 4 * ch_);
         if (pwrite(fd_, a, 4, 4) != 4) e = errFromErrno();
-        put32(a, frames_ * 4);
+        put32(a, frames_ * 4 * ch_);
         if (e == Err::None && pwrite(fd_, a, 4, 40) != 4) e = errFromErrno();
         if (e == Err::None && fsync(fd_) != 0) e = errFromErrno();
         if (::close(fd_) != 0 && e == Err::None) e = errFromErrno();
@@ -129,9 +131,10 @@ public:
     }
 private:
     int fd_ = -1;
-    uint32_t frames_ = 0;
+    uint32_t frames_ = 0, ch_ = 1;
 };
 
+// Ours only: IEEE float 32-bit, 1 or 2 channels.
 class WavReader {
 public:
     WavReader() {}
@@ -157,12 +160,13 @@ public:
             uint32_t sz = get32(c + 4); off_t at = lseek(fd_, 0, SEEK_CUR);
             if (!memcmp(c, "data", 4)) {
                 ok = fmtOk && at >= 0 && off_t(at) + off_t(sz) <= st.st_size;   // a truncated data chunk is refused
-                frames_ = sz / 4;
+                frames_ = sz / (4 * ch_);
                 break;
             }
             if (!memcmp(c, "fmt ", 4)) {
-                ok = sz >= 16 && readAll(fd_, f, 16) && get16(f) == 3 && get16(f + 2) == 1 && get16(f + 14) == 32;
-                if (ok) { rate_ = get32(f + 4); fmtOk = true; }
+                ok = sz >= 16 && readAll(fd_, f, 16) && get16(f) == 3 && (get16(f + 2) == 1 || get16(f + 2) == 2) &&
+                     get16(f + 14) == 32;
+                if (ok) { rate_ = get32(f + 4); ch_ = get16(f + 2); fmtOk = true; }
             }
             if (ok) ok = at >= 0 && lseek(fd_, at + off_t(sz) + (sz & 1), SEEK_SET) >= 0;   // chunks are word-aligned
         }
@@ -172,16 +176,17 @@ public:
     }
     uint32_t rate() const { return rate_; }
     uint32_t frames() const { return frames_; }
-    bool read(float* s, uint32_t n) {
+    uint16_t channels() const { return uint16_t(ch_); }
+    bool read(float* s, uint32_t n) {           // n frames (stereo: 2n samples, interleaved)
 #ifdef _WIN32
         (void)s; (void)n; return false;
 #else
-        return fd_ >= 0 && readAll(fd_, s, size_t(n) * 4);
+        return fd_ >= 0 && readAll(fd_, s, size_t(n) * 4 * ch_);
 #endif
     }
 private:
     int fd_ = -1;
-    uint32_t rate_ = 0, frames_ = 0;
+    uint32_t rate_ = 0, frames_ = 0, ch_ = 1;
 };
 
 inline std::string formatPiece(const PieceMeta& m) {
