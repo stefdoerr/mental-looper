@@ -257,6 +257,88 @@ static void rightOnlyBurstShowsInTheWaveform() {
     uint8_t cols[64]; r.lp.trimPeaks(cols, 64); CHECK(*std::max_element(cols, cols + 64) >= 127);
 }
 
+// Final review findings (each reproduced first).
+static uint32_t monoRef(bool withLayer) {            // base + optionally one mono layer, right unwired
+    Rig m; m.lp.setTailMs(0); recordBase(m, 24000, 0.1f);
+    if (withLayer) { m.lp.pressRec(0); m.feed(sine(550, 0.05f, 24000)); m.lp.pressRec(0); }
+    m.silence(24000 + 2000);
+    return m.lp.blocksUsed();
+}
+static void recToDubRightInTheTailKeepsTheBase() {    // #1: the base's right side survives a right sound in its tail
+    for (int wired = 0; wired < 2; ++wired) {
+        Rig r; r.lp.setRecToDub(true); r.lp.setTailMs(50.0f); if (wired) wireRight(r);
+        r.lp.pressRec(0); r.feed(sine(220, 0.1f, 24000)); r.lp.pressRec(0);   // close -> overdub; the tail runs
+        std::vector<float> l(24000, 0.0f), rr(24000, 0.0f); rr[200] = 0.01f;
+        r.feed2(l, rr); r.lp.pressRec(0); r.silence(24000 + 4000);
+        const auto lr = r.loopImageLR();
+        CHECK(peak(slice(lr.second, 3000, 20000)) > 0.05f);
+    }
+}
+static void recToDubRightInTheOntoLoopFadeKeepsTheBase() {   // #1, a recording onto the loop
+    Rig r; r.lp.setRecToDub(true); r.lp.setTailMs(0.0f);
+    recordBase(r, 24000, 0.1f); r.lp.pressRec(0); r.silence(4000);
+    r.silence(24000 - (r.lp.position() % 24000));
+    r.lp.pressRec(1); r.feed(sine(550, 0.1f, 24000)); r.lp.pressRec(1);
+    std::vector<float> l(24000, 0.0f), rr(24000, 0.0f); rr[60] = 0.01f;    // inside the 5 ms fade
+    r.feed2(l, rr); r.lp.pressRec(1); r.silence(24000 + 4000);
+    r.lp.setVolumeDb(0, -60.0f); r.silence(24000);
+    const auto lr = r.loopImageLR();
+    CHECK(peak(slice(lr.second, 3000, 20000)) > 0.05f);
+}
+static void recToDubStereoDubUndoLeavesNoResidue() {  // #2 and #3: the right comes alive 200 samples into the tail
+    Rig r; r.lp.setRecToDub(true); r.lp.setTailMs(50.0f);
+    r.lp.pressRec(0); r.feed(sine(220, 0.1f, 24000)); r.lp.pressRec(0);
+    std::vector<float> rr = sine(660, 0.05f, 24000); for (int k = 0; k < 200; ++k) rr[k] = 0.0f;
+    r.feed2(sine(550, 0.05f, 24000), rr); r.lp.pressRec(0); r.silence(4000);
+    CHECK(r.lp.isStereo(0));
+    r.lp.undo(0); r.silence(24000 + 4000);
+    const auto lr = r.loopImageLR();
+    CHECK(maxAbsDiff(slice(lr.first, 3000, 20000), slice(lr.second, 3000, 20000)) < 1e-4f && !r.lp.isStereo(0));
+}
+static void cancelOfAStereoOverdubLeavesTheTrackMono() {   // #3
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    r.lp.pressRec(0); r.feed2(sine(550, 0.05f, 12000), sine(660, 0.05f, 12000));
+    r.lp.undo(0); r.silence(24000 + 2000);
+    CHECK(!r.lp.isStereo(0) && r.lp.blocksUsed() == monoRef(false));
+}
+static void undoThenANewDubWithinThePassGoesMono() {  // #3
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    r.lp.pressRec(0); r.feed2(sine(550, 0.05f, 24000), sine(660, 0.05f, 24000)); r.lp.pressRec(0); r.silence(2000);
+    r.lp.undo(0); r.silence(4000);
+    r.lp.pressRec(0); r.feed(sine(550, 0.05f, 24000)); r.lp.pressRec(0); r.silence(24000 + 2000);
+    CHECK(!r.lp.isStereo(0) && r.lp.blocksUsed() == monoRef(true));
+}
+static void trimAfterARightBlipInTheTailKeepsTheLoopCentred() {   // #4
+    for (int wired = 0; wired < 2; ++wired) {
+        Rig r; r.lp.setTailMs(50.0f); if (wired) wireRight(r);
+        r.lp.pressRec(0); r.feed2(sine(220, 0.1f, 48000), std::vector<float>(48000, 0.0f)); r.lp.pressRec(0);
+        std::vector<float> rr(2400, 0.0f); rr[100] = 0.3f;
+        r.feed2(sine(220, 0.1f, 2400), rr); r.silence(2000);
+        r.lp.stop(ouro::StopMode::Instant); r.silence(2000); r.lp.moveTrim(0, 4800); r.silence(48000);
+        r.lp.restart(); r.silence(1000);
+        const auto lr = r.loopImageLR();
+        CHECK(peak(slice(lr.second, 2400, 40000)) > 0.05f);
+    }
+}
+static void undoWithinThePunchOutFadeDecides() {       // #5
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    r.lp.pressRec(0); r.feed2(sine(550, 0.05f, 24000), sine(660, 0.05f, 24000));
+    r.lp.pressRec(0); r.lp.undo(0); r.silence(24000 + 4000);   // the undo within the 5 ms fade
+    CHECK(!r.lp.isStereo(0));                                    // decided, then undone: mono (redo keeps both deltas)
+    r.lp.redo(0); r.silence(24000 + 4000); CHECK(r.lp.isStereo(0));
+    r.lp.undo(0); r.silence(24000 + 4000); CHECK(!r.lp.isStereo(0));
+    r.lp.pressRec(0); r.feed(sine(440, 0.05f, 24000)); r.lp.pressRec(0); r.silence(24000 + 2000);
+    const auto lr = r.loopImageLR();
+    CHECK(maxAbsDiff(lr.first, lr.second) < 1e-4f);              // a mono dub after it plays on both sides
+}
+static void markStaysDuringAnOverdubOnAStereoTrack() {  // #6
+    Rig r; r.lp.setTailMs(0); recordBase(r, 24000, 0.1f);
+    r.lp.pressRec(0); r.feed2(sine(550, 0.05f, 24000), sine(660, 0.05f, 24000)); r.lp.pressRec(0); r.silence(2000);
+    r.lp.pressRec(0); r.feed(sine(440, 0.05f, 6000));
+    CHECK(r.lp.isStereo(0));
+    r.lp.pressRec(0); r.silence(2000);
+}
+
 int main() {
     unwiredRightKeepsDryCentred();
     dryGoesStereoOnceTheRightSounds();
@@ -288,5 +370,13 @@ int main() {
     monoFirstLoopTrimsMono();
     stereoFileImports();
     rightOnlyBurstShowsInTheWaveform();
+    recToDubRightInTheTailKeepsTheBase();
+    recToDubRightInTheOntoLoopFadeKeepsTheBase();
+    recToDubStereoDubUndoLeavesNoResidue();
+    cancelOfAStereoOverdubLeavesTheTrackMono();
+    undoThenANewDubWithinThePassGoesMono();
+    trimAfterARightBlipInTheTailKeepsTheLoopCentred();
+    undoWithinThePunchOutFadeDecides();
+    markStaysDuringAnOverdubOnAStereoTrack();
     REPORT();
 }
