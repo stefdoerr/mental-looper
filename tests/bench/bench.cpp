@@ -1,5 +1,6 @@
 // CPU bench: time Looper::process() over a 4-track session. Build once against main's engine, once against the
 // tempo-sync branch's. SYNC=0: the plugin with Sync Off (no setSync/setGrid calls). SYNC=1: Sync = Bars, MOD playing.
+// STEREO=1: a distinct right input (330 Hz), so every take is stereo; STEREO=0: the right input unwired (zeros).
 #include "dsp/Looper.hpp"
 #include <algorithm>
 #include <chrono>
@@ -12,6 +13,9 @@
 
 #ifndef SYNC
 #define SYNC 0
+#endif
+#ifndef STEREO
+#define STEREO 0
 #endif
 
 int main() {
@@ -28,7 +32,10 @@ int main() {
     std::vector<float> in(B), inR(B, 0.0f), out(B), outR(B);   // out: the left side; inR: an unwired right input
     uint64_t n = 0;
     auto block = [&] {
-        for (uint32_t i = 0; i < B; ++i) in[i] = 0.1f * std::sin(2.0 * M_PI * 220.0 * double(n + i) / sr);
+        for (uint32_t i = 0; i < B; ++i) {
+            in[i] = 0.1f * std::sin(2.0 * M_PI * 220.0 * double(n + i) / sr);
+            if (STEREO) inR[i] = 0.1f * std::sin(2.0 * M_PI * 330.0 * double(n + i) / sr);
+        }
 #if SYNC
         const double ph = std::fmod(modPos, spb);
         lp.setGrid(true, true, spb, ph == 0.0 ? 0.0 : spb - ph);
@@ -53,8 +60,8 @@ int main() {
         const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count();
         if (s < best) best = s;
     }
-    std::printf("SYNC=%d best of 7: %.4f s for 34 s of audio (%.3f%% of real time) out=%g\n",
-                SYNC, best, 100.0 * best / 34.0, double(out[0]));
+    std::printf("STEREO=%d SYNC=%d best of 7: %.4f s for 34 s of audio (%.3f%% of real time) out=%g\n",
+                STEREO, SYNC, best, 100.0 * best / 34.0, double(out[0]));
 #if SNAP
     // -DSNAP=1 (branch only): takeSnapshot() + dropSnapshot() on a full piece, 4 parts x 4 tracks recorded (about a 20 s
     // loop; each part entered as a copy, then overdubbed on every track so the blocks are not all shared). The audio

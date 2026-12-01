@@ -2202,9 +2202,12 @@ private:
     // ponytail: unplugging the second input mid-session leaves dry left-only until a reload; a hold timer if that bites
     bool rightSeen_ = false;
     Ramp dryR_;
-    float dryRight(float x, float xr) {
-        if (__builtin_expect(!rightSeen_, 1) && std::fabs(xr) > kSilenceFloor) rightSeen_ = true;
-        return x + dryR_.next(rightSeen_ ? 1.0f : 0.0f, ramp_) * (xr - x);
+    float dryRight(float x, float xr) {                  // until the right input sounds, no ramp per sample (the bench)
+        if (__builtin_expect(!rightSeen_, 1)) {
+            if (std::fabs(xr) <= kSilenceFloor) return x;
+            rightSeen_ = true;
+        }
+        return x + dryR_.next(1.0f, ramp_) * (xr - x);
     }
     LoopGain lg_;                    // multiplies the tracks' output only: the stop's fade-out, the restart's fade-in
     Transport tp_ = Transport::Running;

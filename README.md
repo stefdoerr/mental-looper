@@ -7,7 +7,7 @@
 first loop you record sets the length for every track, or lock the loops to MOD's tempo with a
 click. Record four tracks in each of four parts, arrange the parts into a song, and save the whole
 piece to bring it back later. Built with the [DISTRHO Plugin Framework (DPF)](https://github.com/DISTRHO/DPF),
-mono in and stereo out, plus a click output.
+stereo in and out, plus a click output.
 
 - **Free or in time.** Free by default, with no click and no bars. Set Sync to Bars and loops start on MOD's bar lines, last whole bars and follow MOD's play and stop, with an optional click and a fixed loop length in bars.
 - **Parts and a song.** Four parts (A-D) of four tracks each. Switch parts at the end of a pass, or let a 16-step song play them in order, with repeats, Loop and Stop. Double-tap B to go to the next part, keeping the tracks below the selected one and recording it from the first beat.
@@ -17,6 +17,7 @@ mono in and stereo out, plus a click output.
 - Optional auto-record: arm a track and it starts on your first note.
 - Tracks can be longer than the first loop: keep playing past the end.
 - Trim the first loop by ear, up to a second either side, or start a session from a WAV file, all on the Dwarf.
+- Stereo in: each take keeps its right side only when it had a sound of its own, so a guitar alone costs what mono does and a stereo synth or effect loops in stereo.
 - Per-track volume, pan and on/off, in stereo. The Dwarf screen shows a progress bar, track states, layer counts,
   the song and the slots (Starless 19 or later).
 - A face on MOD's pedalboard that shows what the looper is doing: its eyes turn once per loop and its mouth screams while you record.
