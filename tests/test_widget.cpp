@@ -80,6 +80,10 @@ static void marksReflectTracks()
     CHECK(litIn(b, 40, x0[3], 12, x0[3] + 7, 19) == 0);                       // recording, blink off
     v.blinkOn = true; ouro::renderLoopWidget(v, 40, 37, b);
     CHECK(cellIs(b, x0[3], ouro::kMarkDisc));                                 // recording, blink on: disc
+    v.transport = ouro::Transport::Stopped; ouro::renderLoopWidget(v, 40, 37, b);
+    CHECK(cellIs(b, x0[0], ouro::kMarkStop));                                 // stopped: nothing plays, the stop square
+    v.transport = ouro::Transport::Stopping; ouro::renderLoopWidget(v, 40, 37, b);
+    CHECK(cellIs(b, x0[0], ouro::kMarkPlay));                                 // stopping: it still plays out
     CHECK(litIn(b, 40, x0[3], 12, x0[3] + 7, 19) == 21);   // 5x5 disc
     for (bool on : { true, false })   // overdubbing: disc regardless of on/off, blinks like recording
     {

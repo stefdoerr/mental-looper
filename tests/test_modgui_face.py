@@ -333,6 +333,17 @@ def test_frame_sets_lane_states():
     assert not has(t, lane(2), "rec")
 
 
+def test_stopped_looper_shows_stopped_lanes():
+    t = face()
+    send_frame(t, frame(mask=0b0011, tracks=[track(), track()]))
+    chg(t, "on_1", 0)
+    chg(t, "looper", 1)                                    # stopped: nothing plays
+    assert text(t, lane(2, ".ml-tstate")) == "STOPPED" and has(t, lane(2), "stopped")
+    assert text(t, lane(1, ".ml-tstate")) == "OFF" and text(t, lane(3, ".ml-tstate")) == "EMPTY"
+    chg(t, "looper", 6)                                    # stopping: it still plays out
+    assert text(t, lane(2, ".ml-tstate")) == "PLAYING" and not has(t, lane(2), "stopped")
+
+
 def test_empty_parts_hidden():
     t = face(track=3)
     send_frame(t, frame(mask=0b0011, tracks=[track(), track()]))

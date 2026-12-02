@@ -100,8 +100,8 @@ inline size_t renderLoopWidget(const WidgetView& v, uint16_t w, uint16_t h, uint
             const TrackState s = v.state[i];
             if (i == v.selected) rect(x - 1, frameY, x + 8, frameY + 9, false);   // 9x9 frame round the selected mark, always drawn
             if (s == TrackState::Empty) { if (!v.armed[i] || v.blinkOn) rect(x + 2, frameY + 3, x + 5, frameY + 6, true); }
-            else if (s == TrackState::Playing)   // play triangle = on, stop square = muted
-                drawMark(x, frameY + 1, v.on[i] ? kMarkPlay : kMarkStop);
+            else if (s == TrackState::Playing)   // play triangle = heard, stop square = muted or the looper stopped
+                drawMark(x, frameY + 1, v.on[i] && v.transport != Transport::Stopped ? kMarkPlay : kMarkStop);
             else if (v.blinkOn) drawMark(x, frameY + 1, kMarkDisc);   // recording / overdubbing: blinking disc
             if (counts && v.layers[i]) drawCount(bits, w, x, frameY + 10, v.layers[i]);
             // Stereo: "- -" on the free row above the frame (the gap under the state text), clear of the counts

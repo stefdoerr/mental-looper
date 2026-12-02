@@ -50,7 +50,12 @@ function (event, funcs) {
     function apply(st, sym, v) {
         var m;
         if (sym === ':bypass') { root.classList.toggle('ml-off', v > 0.5); for (var b = 0; b < 4; b++) drawLane(st, b); }
-        else if (sym === 'looper') { st.looper = Math.round(v); state(st); }
+        else if (sym === 'looper') {
+            var was = st.looper === 1;
+            st.looper = Math.round(v);
+            state(st);
+            if (was !== (st.looper === 1)) for (var c = 0; c < 4; c++) drawLane(st, c);   // STOPPED comes and goes
+        }
         else if (sym === 'progress') { st.progress = v; eyes(st); }
         else if (sym === 'progress_loops') { st.loops = Math.max(1, Math.round(v)); eyes(st); }
         else if (sym === 'take_secs') { st.takeSecs = Math.max(0, v); readout(st); }
@@ -217,12 +222,14 @@ function (event, funcs) {
     // the whole width (the first take). Pink behind the playhead, black ahead; a thin line per loop boundary.
     function drawLane(st, t) {
         var l = lane(t), tr = st.frame ? st.frame.tracks[t] : null, s = tr ? tr.state : 0, off = !st.on[t];
+        var stopped = s === 2 && !off && st.looper === 1;   // the looper stopped: nothing plays
         l.classList.toggle('empty', !s);
         l.classList.toggle('rec', s === 1);
         l.classList.toggle('dub', s === 3);
         l.classList.toggle('off', off);
+        l.classList.toggle('stopped', stopped);
         l.classList.toggle('stereo', !!(s && tr.stereo));
-        l.querySelector('.ml-tstate').textContent = off ? 'OFF' : WORD[s] || 'EMPTY';
+        l.querySelector('.ml-tstate').textContent = off ? 'OFF' : stopped ? 'STOPPED' : WORD[s] || 'EMPTY';
         l.querySelector('.ml-on').textContent = off ? 'OFF' : 'ON';
         var meta = '';
         if (s === 1) meta = 'RECORDING · ' + st.pos[t].toFixed(1) + (tr.bpl ? ' LOOPS' : ' S');

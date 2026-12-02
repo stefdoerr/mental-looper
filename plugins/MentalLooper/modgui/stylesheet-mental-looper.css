@@ -396,6 +396,7 @@
 .ml-pedal{{{cns}}} .ml-lr-r { bottom: 3px; }
 .ml-pedal{{{cns}}} .ml-lane.stereo .ml-lr { display: block; }
 .ml-pedal{{{cns}}} .ml-lane.off .ml-wv canvas { opacity: .28; filter: grayscale(1); }
+.ml-pedal{{{cns}}} .ml-lane.stopped .ml-wv canvas { opacity: .45; }
 .ml-pedal{{{cns}}} .ml-lane.off .ml-wv::after {
     content: "OFF";
     position: absolute;
