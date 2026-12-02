@@ -7,8 +7,9 @@
 
 namespace ouro {
 
-// Precedence: first take, then writing, then waiting, then empty, stopped, playing (a Stopping fade plays).
-enum FaceLooper : int { kFaceEmpty = 0, kFaceStopped, kFacePlaying, kFaceWriting, kFaceFirstTake, kFaceWaiting };
+// Precedence: first take, then writing, then waiting, then empty, stopped, stopping (an End of loop or Fade stop under
+// way), playing. Stopping came after the first release: it is 6.
+enum FaceLooper : int { kFaceEmpty = 0, kFaceStopped, kFacePlaying, kFaceWriting, kFaceFirstTake, kFaceWaiting, kFaceStopping };
 
 struct FaceView { float progress; int loops; int looper; int takeSecs; int songStep; };
 
@@ -31,7 +32,8 @@ inline FaceView faceView(const Looper& e, int sel)
     f.takeSecs = first && e.sampleRate() > 0 ? int(e.recordedSamples() / e.sampleRate()) : 0;
     f.songStep = e.songStep() + 1;
     f.looper = first ? kFaceFirstTake : writing ? kFaceWriting : e.recWaiting() ? kFaceWaiting : e.empty() ? kFaceEmpty
-             : e.transport() == Transport::Stopped ? kFaceStopped : kFacePlaying;
+             : e.transport() == Transport::Stopped ? kFaceStopped : e.transport() == Transport::Stopping ? kFaceStopping
+             : kFacePlaying;
     return f;
 }
 

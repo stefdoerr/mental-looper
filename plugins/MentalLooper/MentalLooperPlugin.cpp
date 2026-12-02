@@ -40,10 +40,10 @@ const void* d_lv2PluginExtensionData(const char* uri, void* (*instanceOf)(void* 
     return nullptr;
 }
 
-// LV2 events out (patches/dpf-lv2-hooks.patch): the face's patch messages. Nothing yet.
-uint32_t d_lv2PluginWriteEvents(void*, void*, uint32_t)
+// LV2 events out (patches/dpf-lv2-hooks.patch): the face's waveform frame, after each run().
+uint32_t d_lv2PluginWriteEvents(void* plugin, void* buf, uint32_t space)
 {
-    return 0;
+    return static_cast<MentalLooperPlugin*>(static_cast<Plugin*>(plugin))->writeFaceEvents(buf, space);
 }
 
 END_NAMESPACE_DISTRHO

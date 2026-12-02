@@ -16,6 +16,10 @@
 #include "hmi/PiecesWidget.hpp"
 #include "hmi/TrimWidget.hpp"
 #include "hmi/FaceView.hpp"
+#include "hmi/FaceFrame.hpp"
+#include "src/lv2/atom-forge.h"
+#include "src/lv2/patch.h"
+#include "src/lv2/urid.h"
 #include "hmi/lv2-hmi.h"
 
 #include <algorithm>
@@ -93,8 +97,10 @@ enum ParamIndex {
     // The MOD face's outputs (hidden; modgui.ttl monitors them): hmi/FaceView.hpp.
     kParamProgress, kParamProgressLoops, kParamLooper, kParamTakeSecs, kParamSongStep,
     kParamBypass,
-    // Added after the first release: new ports go at the end. Settings only, read every block (fPrev stops at Bypass).
+    // Added after the first release: new ports go at the end. Read every block (fPrev stops at Bypass).
     kParamSnap,
+    // The studio face: + NEW (B's double-tap on the selected track), and each track's playhead (hidden outputs).
+    kParamNewPart, kParamPos1, kParamPos2, kParamPos3, kParamPos4,
     kNumParams
 };
 
@@ -121,12 +127,51 @@ public:
                     fHmi.setFeature(static_cast<const LV2_HMI_WidgetControl*>((*f)->data));
                 else if (std::strcmp((*f)->URI, ALABS_HMI__WidgetDraw) == 0)
                     fWidgetDraw = static_cast<const ALABS_HMI_WidgetDraw*>((*f)->data);
+                else if (std::strcmp((*f)->URI, LV2_URID__map) == 0)
+                {
+                    const auto* map = static_cast<const LV2_URID_Map*>((*f)->data);
+                    lv2_atom_forge_init(&fForge, map);
+                    fUridSet = map->map(map->handle, LV2_PATCH__Set);
+                    fUridProperty = map->map(map->handle, LV2_PATCH__property);
+                    fUridValue = map->map(map->handle, LV2_PATCH__value);
+                    fUridFace = map->map(map->handle, DISTRHO_PLUGIN_URI "#face");
+                }
             }
     }
 
     ~MentalLooperPlugin() override { haltPieces(); }
 
     const ouro::Looper& engine() const { return fEngine; }
+
+    // LV2 events out (d_lv2PluginWriteEvents, after each run()): the face's frame (hmi/FaceFrame.hpp) as a patch:Set of
+    // <uri>#face, at most 10 times a second while something changes and once a second regardless (a browser tab that
+    // missed messages catches up). Returns the bytes written: 0 without a URID map (VST3/CLAP), while the engine is lent
+    // to a load, when nothing is due, or when space is short (it goes out next time).
+    uint32_t writeFaceEvents(void* buf, uint32_t space)
+    {
+        if (fUridFace == 0 || fLent) return 0;
+        const double sr = getSampleRate();
+        bool changing = fEngine.changes() != fFaceChanges || fEngine.part() != fFacePart;
+        for (int t = 0; t < ouro::kTracks && !changing; ++t)
+        {
+            const ouro::TrackState st = fEngine.state(t);
+            changing = st == ouro::TrackState::Recording || st == ouro::TrackState::Overdubbing || fEngine.pendingOps(t);
+        }
+        if (fFaceSince < sr && !(changing && fFaceSince >= sr / 10.0)) return 0;
+        const uint32_t n = ouro::faceFrame(fEngine, fFrame);
+        LV2_Atom_Forge_Frame frame;
+        lv2_atom_forge_set_buffer(&fForge, static_cast<uint8_t*>(buf), space);
+        if (!lv2_atom_forge_frame_time(&fForge, 0) || !lv2_atom_forge_object(&fForge, &frame, 0, fUridSet)
+            || !lv2_atom_forge_key(&fForge, fUridProperty) || !lv2_atom_forge_urid(&fForge, fUridFace)
+            || !lv2_atom_forge_key(&fForge, fUridValue)
+            || !lv2_atom_forge_vector(&fForge, sizeof(int32_t), fForge.Int, n, fFrame))
+            return 0;
+        lv2_atom_forge_pop(&fForge, &frame);
+        fFaceSince = 0;
+        fFaceChanges = fEngine.changes();
+        fFacePart = fEngine.part();
+        return fForge.offset;
+    }
     int selectedTrack() const { return fSel; }   // 0-3
 
     // The pieces status line (the audio thread: a fixed buffer, integers only): a load's progress, SAVING, a status or
@@ -298,11 +343,31 @@ protected:
             p.hints = kParameterIsAutomatable | kParameterIsInteger;
             return;
         }
+        if (index == kParamNewPart)             // momentary, written by the face's + NEW
+        {
+            p.symbol = "new_part";
+            p.name = "New Part";
+            p.ranges.min = 0; p.ranges.max = 1; p.ranges.def = 0;
+            p.hints = kParameterIsAutomatable | kParameterIsTrigger | kParameterIsInteger | kParameterIsHidden;
+            return;
+        }
+        if (index >= kParamPos1 && index <= kParamPos4)   // track n's position in loops (the first take: seconds)
+        {
+            const unsigned t = index - kParamPos1 + 1;
+            char sym[16], name[16];
+            std::snprintf(sym, sizeof sym, "pos_%u", t);
+            std::snprintf(name, sizeof name, "Position %u", t);
+            p.symbol = sym;
+            p.name = name;
+            p.ranges.min = p.ranges.def = 0; p.ranges.max = 4096;
+            p.hints = kParameterIsOutput | kParameterIsHidden;
+            return;
+        }
         if (index >= kParamProgress && index <= kParamSongStep)
         {
             static const char* const syms[] = {"progress", "progress_loops", "looper", "take_secs", "song_step"};
             static const char* const names[] = {"Progress", "Progress Loops", "Looper", "Take Seconds", "Song Step"};
-            static const float mins[] = {0, 1, 0, 0, 0}, maxs[] = {1, 4096, 5, 599, 16};
+            static const float mins[] = {0, 1, 0, 0, 0}, maxs[] = {1, 4096, 6, 599, 16};
             const uint32_t k = index - kParamProgress;
             p.symbol = syms[k];
             p.name = names[k];
@@ -441,6 +506,8 @@ protected:
         fHeld = fDone = fTapPending = fCRestart = false;
         fSinceTap = 0;
         fFaceAcc = 0;
+        fFaceSince = UINT32_MAX;
+        fNewPartPrev = 0.0f;
         fTrimRecent[0] = fTrimRecent[1] = 0.0f;
         fTrimMsgLeft = 0;
     }
@@ -458,6 +525,7 @@ protected:
         flushDenormals();
 
         const auto on = [this](uint32_t i) { return fVal[i] > 0.5f; };
+        fFaceSince = fFaceSince > UINT32_MAX - frames ? UINT32_MAX : fFaceSince + frames;
         const auto request = [this](uint32_t i, float v) { fVal[i] = v; fPrev[i] = v; requestParameterValueChange(i, v); };
         const auto num = [this](uint32_t i, int lo, int hi) { return std::min(hi, std::max(lo, int(std::lround(fVal[i])))); };
 
@@ -476,6 +544,7 @@ protected:
                     fLent = true;
                 }
                 for (uint32_t i = 0; i < kParamBypass; ++i) if (droppedDuringLoad(i)) fPrev[i] = fVal[i];
+                fNewPartPrev = fVal[kParamNewPart];   // + NEW is a press: dropped too
                 fTapPending = fCRestart = false; fHeld = on(kParamStopClear); fDone = true;
                 fBHeld = on(kParamRec); fBDone = true; fBTapPending = false;
                 fClickAt = -1.0;                // no new tick (a running one ends)
@@ -663,6 +732,8 @@ protected:
             fBDid = newPart || tp == ouro::Transport::Stopping ? BDid::Nothing   // Stopping: the stop is cancelled
                   : tp == ouro::Transport::Stopped ? BDid::Started : BDid::Press;
         }
+        if (on(kParamNewPart) && !(fNewPartPrev > 0.5f)) fEngine.newPart(sel);   // the face's + NEW: B's double-tap
+        fNewPartPrev = fVal[kParamNewPart];
         if (rising(kParamUndo))       fEngine.undo(sel);
         if (rising(kParamRedo))       fEngine.redo(sel);
         if (rising(kParamClearTrack)) fEngine.clearTrack(sel);
@@ -967,7 +1038,20 @@ private:
     {
         const ouro::FaceView f = ouro::faceView(fEngine, fSel);
         fFaceAcc += frames;
-        if (fFaceAcc >= uint32_t(getSampleRate() / 30.0)) { fFaceAcc = 0; fVal[kParamProgress] = f.progress; }
+        if (fFaceAcc >= uint32_t(getSampleRate() / 30.0))
+        {
+            fFaceAcc = 0;
+            fVal[kParamProgress] = f.progress;
+            const uint32_t L = fEngine.loopLength();
+            for (int t = 0; t < ouro::kTracks; ++t)   // each lane's playhead: loops into the track; the first take: seconds
+            {
+                const ouro::TrackState st = fEngine.state(t);
+                const double p = st == ouro::TrackState::Empty ? 0.0
+                               : L ? double(fEngine.trackPosition(t)) / L
+                               : st == ouro::TrackState::Recording ? fEngine.recordedSamples() / getSampleRate() : 0.0;
+                fVal[kParamPos1 + t] = float(std::min(4096.0, p));
+            }
+        }
         fVal[kParamProgressLoops] = float(std::min(4096, f.loops));
         fVal[kParamLooper] = float(f.looper);
         fVal[kParamTakeSecs] = float(std::min(599, f.takeSecs));
@@ -1253,6 +1337,15 @@ private:
     } fSlots[4];
     uint32_t fDrawAcc = 0, fBlinkAcc = 0;   // samples since the last widget redraw / blink toggle
     uint32_t fFaceAcc = 0;                  // samples since the progress output last moved
+    float fNewPartPrev = 0.0f;              // new_part as of the last run (fPrev stops at Bypass)
+    // The face's frame (writeFaceEvents): the LV2 forge and URIDs (0: no URID map), the frame itself, and what the last
+    // send saw.
+    LV2_Atom_Forge fForge = {};
+    LV2_URID fUridSet = 0, fUridProperty = 0, fUridValue = 0, fUridFace = 0;
+    int32_t fFrame[ouro::kFaceFrameCap] = {};
+    uint32_t fFaceSince = UINT32_MAX;       // samples since the last frame
+    uint32_t fFaceChanges = 0;
+    int fFacePart = -1;
     bool fBlinkOn = false;
 
     DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MentalLooperPlugin)

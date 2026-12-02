@@ -53,9 +53,11 @@
         modgui:port [ lv2:symbol "clear_all" ; lv2:name "Clear All" ] ;
         modgui:port [ lv2:symbol "part" ; lv2:name "Part" ] ;
         modgui:port [ lv2:symbol "song" ; lv2:name "Song" ] ;
+        modgui:port [ lv2:symbol "new_part" ; lv2:name "New Part" ] ;
 
         # The face's outputs (MentalLooperPlugin.hpp, hmi/FaceView.hpp): mod-ui forwards an output to the face script as
         # a change event only when it is listed here.
         modgui:monitoredOutputs [ lv2:symbol "progress" ] , [ lv2:symbol "progress_loops" ] , [ lv2:symbol "looper" ] ,
-                                [ lv2:symbol "take_secs" ] , [ lv2:symbol "song_step" ]
+                                [ lv2:symbol "take_secs" ] , [ lv2:symbol "song_step" ] ,
+                                [ lv2:symbol "pos_1" ] , [ lv2:symbol "pos_2" ] , [ lv2:symbol "pos_3" ] , [ lv2:symbol "pos_4" ]
     ] .

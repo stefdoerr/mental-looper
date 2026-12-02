@@ -3,6 +3,7 @@
 #include "signals.hpp"
 #include "test_util.hpp"
 #include "wav_writer.hpp"
+#include "src/lv2/urid.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -107,10 +108,12 @@ static void layout()
         CHECK(std::strcmp(P().getParameterSymbol(i), kOut[k]) == 0);
         CHECK((h & kParameterIsOutput) != 0 && (h & kParameterIsHidden) != 0 && (k == 0) == ((h & kParameterIsInteger) == 0));
     }
-    CHECK(P().getParameterRanges(kParamProgressLoops).def == 1.0f && P().getParameterRanges(kParamLooper).max == 5.0f);
+    CHECK(P().getParameterRanges(kParamProgressLoops).def == 1.0f && P().getParameterRanges(kParamLooper).max == 6.0f);
     CHECK(kParamStep1Part == 44 && kParamSlot == 76 && kParamPiece == 79);
     CHECK(kParamFile == 80 && kParamTrimStart == 81 && kParamTrimEnd == 82);
-    CHECK(kParamProgress == 83 && kParamBypass == 88 && P().getParameterCount() == 90);
+    CHECK(kParamProgress == 83 && kParamBypass == 88 && P().getParameterCount() == 95);
+    CHECK(kParamNewPart == 90 && kParamPos4 == 94 && std::strcmp(P().getParameterSymbol(kParamNewPart), "new_part") == 0);
+    CHECK(std::strcmp(P().getParameterSymbol(kParamPos3), "pos_3") == 0 && (P().getParameterHints(kParamPos3) & kParameterIsOutput));
     static const char* kTrimSym[] = { "file", "trim_start", "trim_end" };   // after Piece, in g5_pieces
     for (uint32_t k = 0; k < 3; ++k)
     {
@@ -1224,6 +1227,49 @@ static void faceLooperFollowsTheEngine() {
     set(kParamStopPlay, 1); runN(1); set(kParamStopPlay, 0); runN(10);
     CHECK(stopped() && out(kParamLooper) == 1);
 }
+// The studio face: + NEW's port, the per-track playheads, and the waveform frame (sent through an LV2 host's URID map;
+// a host without one, VST3/CLAP, sends nothing).
+static std::vector<std::string> gUris;
+static LV2_URID mapUri(LV2_URID_Map_Handle, const char* uri)
+{
+    for (size_t i = 0; i < gUris.size(); ++i) if (gUris[i] == uri) return LV2_URID(i + 1);
+    gUris.push_back(uri);
+    return LV2_URID(gUris.size());
+}
+static LV2_URID_Map gMap = { nullptr, mapUri };
+static LV2_Feature gMapFeature = { LV2_URID__map, &gMap };
+static const LV2_Feature* const gLv2Features[] = { &gMapFeature, nullptr };
+static void freshLv2() { d_nextLv2Features = gLv2Features; fresh(); d_nextLv2Features = nullptr; }
+static uint8_t gEvents[65536];
+static uint32_t gSent = 0;                                           // blocks that wrote a frame
+static void runFace(int k) { for (int i = 0; i < k; ++i) { runN(1); gSent += plug().writeFaceEvents(gEvents, sizeof gEvents) > 0; } }
+
+static void newPartPortStartsANewPart() {
+    fresh(); pressB(); runN(187); pressB(); runN(160);             // a 0.5 s loop on track 1
+    set(kParamTrack, 2); runN(1);
+    set(kParamNewPart, 1); runN(1); set(kParamNewPart, 0); runN(1);
+    CHECK(eng().queuedPart() == 1 && eng().newPartTrack() == 1);
+}
+static void posOutputsFollowTracks() {
+    fresh(); pressB(); runN(187); pressB(); runN(160);
+    const double L = eng().loopLength();
+    runN(int(1.25 * L / 128));
+    CHECK(std::fabs(out(kParamPos1) - eng().trackPosition(0) / L) < 0.1 && out(kParamPos1) > 0.0f);
+    CHECK(out(kParamPos2) == 0.0f);                                  // empty
+    fresh(); pressB(); runN(400);                                    // the first take: its seconds
+    CHECK(out(kParamPos1) > 1.0f && out(kParamPos1) < 1.2f);
+}
+static void frameRepeatsEverySecond() {
+    freshLv2(); runFace(188);                                        // 0.5 s: the first frames
+    gSent = 0; runFace(1125);                                        // 3 s, nothing changing
+    CHECK(gSent >= 2 && gSent <= 4);
+    fresh(); runN(1); CHECK(plug().writeFaceEvents(gEvents, sizeof gEvents) == 0);   // no URID map: nothing
+}
+static void frameAtMostTenTimesASecond() {
+    freshLv2(); runFace(10); pressB();
+    gSent = 0; runFace(375);                                         // 1 s of the first take
+    CHECK(gSent >= 9 && gSent <= 11);
+}
 static void faceShowsAnAutoRecArm() {                                // runN's 0.1 sine stays under -10 dB
     fresh(); set(kParamAutoRec, 1); set(kParamThreshold, -10); runN(1);
     pressB(); runN(2); CHECK(eng().armedTrack() == 0 && out(kParamLooper) == 5);
@@ -1417,6 +1463,7 @@ int main()
     saveStoresTheBpm();
     faceLooperFollowsTheEngine(); faceShowsAnAutoRecArm(); faceShowsASyncHeldPress(); faceFirstTakeWinsOverAWaitingClose();
     faceIgnoresARestartWaitingForItsLine(); faceProgressMovesAtMost30TimesASecond(); faceSongStep();
+    newPartPortStartsANewPart(); posOutputsFollowTracks(); frameRepeatsEverySecond(); frameAtMostTenTimesASecond();
     gPlugin.reset();
     ouro::pieces::removeTree(dir);
     REPORT();

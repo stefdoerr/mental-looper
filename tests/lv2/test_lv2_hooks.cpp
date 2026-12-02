@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "lv2/atom.h"
+#include "lv2/atom-util.h"
 #include "lv2/buf-size.h"
 #include "lv2/options.h"
 #include "lv2/urid.h"
@@ -366,7 +367,7 @@ static void piecePortsBeforeBypass(const std::string& ttlPath)
     std::string tok;
     int controls = 0;
     while (ttl >> tok) controls += tok == "lv2:ControlPort";
-    CHECK(controls == 90);
+    CHECK(controls == 95);
     std::ifstream t2(ttlPath); const std::string all((std::istreambuf_iterator<char>(t2)), std::istreambuf_iterator<char>());
     CHECK(all.find("lv2:symbol \"trim\" ; lv2:name \"Trim\"") != std::string::npos);   // the Trim widget
 }
@@ -424,9 +425,50 @@ static void emptyRunLeavesAValidSequence(const LV2_Descriptor* d)
     LV2_Handle h = d->instantiate(d, 48000, bundleDir.c_str(), fullFeatures);
     connectAll(d, h);
     d->activate(h);
-    d->run(h, 128);
-    CHECK(gEventsOut.seq.atom.type == mapUri(nullptr, LV2_ATOM__Sequence));
-    CHECK(gEventsOut.seq.atom.size == sizeof(LV2_Atom_Sequence_Body));
+    bool empty = false;                  // the first runs send the face's frame; then come runs with nothing due
+    for (int i = 0; i < 20 && !empty; ++i)
+    {
+        armEventsOut();
+        d->run(h, 128);
+        CHECK(gEventsOut.seq.atom.type == mapUri(nullptr, LV2_ATOM__Sequence));
+        empty = gEventsOut.seq.atom.size == sizeof(LV2_Atom_Sequence_Body);
+    }
+    CHECK(empty);
+    d->cleanup(h);
+}
+
+// Within a second, the plugin writes a patch:Set of <uri>#face whose value is an atom:Vector of atom:Int, version 1 first.
+static void faceFrameReachesTheHost(const LV2_Descriptor* d)
+{
+    LV2_Handle h = d->instantiate(d, 48000, bundleDir.c_str(), fullFeatures);
+    connectAll(d, h);
+    d->activate(h);
+    const LV2_URID set = mapUri(nullptr, "http://lv2plug.in/ns/ext/patch#Set");
+    const LV2_URID property = mapUri(nullptr, "http://lv2plug.in/ns/ext/patch#property");
+    const LV2_URID value = mapUri(nullptr, "http://lv2plug.in/ns/ext/patch#value");
+    const LV2_URID face = mapUri(nullptr, (std::string(d->URI) + "#face").c_str());
+    const LV2_URID vec = mapUri(nullptr, LV2_ATOM__Vector), integer = mapUri(nullptr, LV2_ATOM__Int);
+    int frames = 0;
+    for (int i = 0; i < 375; ++i)
+    {
+        armEventsOut();
+        d->run(h, 128);
+        LV2_ATOM_SEQUENCE_FOREACH(&gEventsOut.seq, ev)
+        {
+            const LV2_Atom_Object* o = (const LV2_Atom_Object*)&ev->body;
+            if (ev->body.type != mapUri(nullptr, LV2_ATOM__Object) || o->body.otype != set) continue;
+            const LV2_Atom* p = nullptr; const LV2_Atom* v = nullptr;
+            lv2_atom_object_get(o, property, &p, value, &v, 0);
+            CHECK(p != nullptr && ((const LV2_Atom_URID*)p)->body == face);
+            CHECK(v != nullptr && v->type == vec);
+            if (v == nullptr || v->type != vec) continue;
+            const LV2_Atom_Vector* av = (const LV2_Atom_Vector*)v;
+            CHECK(av->body.child_type == integer && av->body.child_size == 4);
+            CHECK(*(const int32_t*)(av + 1) == 1);
+            ++frames;
+        }
+    }
+    CHECK(frames >= 1);
     d->cleanup(h);
 }
 
@@ -466,6 +508,7 @@ int main(int argc, char** argv)
     footswitchPortsAreMomentary(so.substr(0, so.size() - 3) + ".ttl");
     eventsOutPortDeclared(so.substr(0, so.size() - 3) + ".ttl");
     emptyRunLeavesAValidSequence(d);
+    faceFrameReachesTheHost(d);
     rmdir(pieces);   // nothing saved: still empty
     REPORT();
 }
