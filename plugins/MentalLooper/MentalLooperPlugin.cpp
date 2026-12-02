@@ -40,4 +40,10 @@ const void* d_lv2PluginExtensionData(const char* uri, void* (*instanceOf)(void* 
     return nullptr;
 }
 
+// LV2 events out (patches/dpf-lv2-hooks.patch): the face's patch messages. Nothing yet.
+uint32_t d_lv2PluginWriteEvents(void*, void*, uint32_t)
+{
+    return 0;
+}
+
 END_NAMESPACE_DISTRHO

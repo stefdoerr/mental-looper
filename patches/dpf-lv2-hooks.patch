@@ -1,8 +1,8 @@
 diff --git a/distrho/DistrhoPlugin.hpp b/distrho/DistrhoPlugin.hpp
-index 8570f9e9..7ec9e473 100644
+index 8570f9e9..f5a040cf 100644
 --- a/distrho/DistrhoPlugin.hpp
 +++ b/distrho/DistrhoPlugin.hpp
-@@ -444,6 +444,21 @@ private:
+@@ -444,6 +444,31 @@ private:
   */
  extern Plugin* createPlugin();
  
@@ -21,6 +21,16 @@ index 8570f9e9..7ec9e473 100644
 +extern const void* d_lv2PluginExtensionData(const char* uri, void* (*instanceOf)(void* lv2Handle));
 +#endif
 +
++#if DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT
++/**
++   LV2 only: called once per run(), after Plugin::run(), to write events (e.g. patch:Set messages) to the
++   lv2_events_out port.@n
++   @a plugin is the Plugin instance, @a buf the free space of the output sequence, @a space its size in bytes.
++   Write whole LV2_Atom_Event's, each padded with lv2_atom_pad_size(), and return the bytes written.
++ */
++extern uint32_t d_lv2PluginWriteEvents(void* plugin, void* buf, uint32_t space);
++#endif
++
  /** @} */
  
  // -----------------------------------------------------------------------------------------------------------
@@ -37,10 +47,10 @@ index e2ffadb2..38a1213e 100644
  /* ------------------------------------------------------------------------------------------------------------
   * Static fallback data, see DistrhoPluginInternal.hpp */
 diff --git a/distrho/src/DistrhoPluginChecks.h b/distrho/src/DistrhoPluginChecks.h
-index 52dc9d76..1d91e624 100644
+index 52dc9d76..c5deafda 100644
 --- a/distrho/src/DistrhoPluginChecks.h
 +++ b/distrho/src/DistrhoPluginChecks.h
-@@ -65,6 +65,10 @@
+@@ -65,6 +65,14 @@
  # define DISTRHO_PLUGIN_WANT_LATENCY 0
  #endif
  
@@ -48,14 +58,51 @@ index 52dc9d76..1d91e624 100644
 +# define DISTRHO_PLUGIN_WANT_LV2_EXTENSION_DATA 0
 +#endif
 +
++#ifndef DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT
++# define DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT 0
++#endif
++
  #ifndef DISTRHO_PLUGIN_WANT_MIDI_AS_MPE
  # define DISTRHO_PLUGIN_WANT_MIDI_AS_MPE 0
  #endif
 diff --git a/distrho/src/DistrhoPluginLV2.cpp b/distrho/src/DistrhoPluginLV2.cpp
-index d2791951..c1cf7086 100644
+index d2791951..94a16d51 100644
 --- a/distrho/src/DistrhoPluginLV2.cpp
 +++ b/distrho/src/DistrhoPluginLV2.cpp
-@@ -1173,6 +1173,11 @@ public:
+@@ -49,7 +49,7 @@
+ #endif
+ 
+ #define DISTRHO_LV2_USE_EVENTS_IN  (DISTRHO_PLUGIN_WANT_MIDI_INPUT || DISTRHO_PLUGIN_WANT_TIMEPOS || DISTRHO_PLUGIN_WANT_STATE)
+-#define DISTRHO_LV2_USE_EVENTS_OUT (DISTRHO_PLUGIN_WANT_MIDI_OUTPUT || DISTRHO_PLUGIN_WANT_STATE)
++#define DISTRHO_LV2_USE_EVENTS_OUT (DISTRHO_PLUGIN_WANT_MIDI_OUTPUT || DISTRHO_PLUGIN_WANT_STATE || DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT)
+ 
+ START_NAMESPACE_DISTRHO
+ 
+@@ -799,6 +799,23 @@ public:
+         }
+        #endif
+ 
++       #if DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT
++        if (fEventsOutData.port != nullptr)
++        {
++            fEventsOutData.initIfNeeded(fURIDs.atomSequence);
++
++            const uint32_t used = sizeof(LV2_Atom_Sequence_Body) + fEventsOutData.offset;
++
++            if (fEventsOutData.capacity > used)
++            {
++                uint8_t* const buf = (uint8_t*)LV2_ATOM_CONTENTS(LV2_Atom_Sequence, fEventsOutData.port) + fEventsOutData.offset;
++                const uint32_t written = d_lv2PluginWriteEvents(fPlugin.getInstancePointer(), buf, fEventsOutData.capacity - used);
++                if (written != 0)
++                    fEventsOutData.growBy(written);
++            }
++        }
++       #endif
++
+        #if DISTRHO_LV2_USE_EVENTS_OUT
+         fEventsOutData.endRun();
+        #endif
+@@ -1173,6 +1190,11 @@ public:
      }
     #endif
  
@@ -67,7 +114,7 @@ index d2791951..c1cf7086 100644
      // -------------------------------------------------------------------
  
  private:
-@@ -1551,7 +1556,10 @@ static LV2_Handle lv2_instantiate(const LV2_Descriptor*, double sampleRate, cons
+@@ -1551,7 +1573,10 @@ static LV2_Handle lv2_instantiate(const LV2_Descriptor*, double sampleRate, cons
      if (std::getenv("RUNNING_UNDER_LV2LINT") != nullptr)
          d_nextPluginIsDummy = true;
  
@@ -79,7 +126,7 @@ index d2791951..c1cf7086 100644
  }
  
  #define instancePtr ((PluginLv2*)instance)
-@@ -1640,6 +1648,13 @@ static void* lv2_get_instance_pointer(LV2_Handle instance)
+@@ -1640,6 +1665,13 @@ static void* lv2_get_instance_pointer(LV2_Handle instance)
  }
  #endif
  
@@ -93,7 +140,7 @@ index d2791951..c1cf7086 100644
  // -----------------------------------------------------------------------
  
  static const void* lv2_extension_data(const char* uri)
-@@ -1677,6 +1692,11 @@ static const void* lv2_extension_data(const char* uri)
+@@ -1677,6 +1709,11 @@ static const void* lv2_extension_data(const char* uri)
          return &directaccess;
  #endif
  
@@ -105,3 +152,28 @@ index d2791951..c1cf7086 100644
  #ifdef DISTRHO_PLUGIN_LICENSED_FOR_MOD
      return mod_license_interface(uri);
  #else
+diff --git a/distrho/src/DistrhoPluginLV2export.cpp b/distrho/src/DistrhoPluginLV2export.cpp
+index dd5cc92a..e9b9ad3b 100644
+--- a/distrho/src/DistrhoPluginLV2export.cpp
++++ b/distrho/src/DistrhoPluginLV2export.cpp
+@@ -93,7 +93,7 @@
+ #endif
+ 
+ #define DISTRHO_LV2_USE_EVENTS_IN  (DISTRHO_PLUGIN_WANT_MIDI_INPUT || DISTRHO_PLUGIN_WANT_TIMEPOS || DISTRHO_PLUGIN_WANT_STATE)
+-#define DISTRHO_LV2_USE_EVENTS_OUT (DISTRHO_PLUGIN_WANT_MIDI_OUTPUT || DISTRHO_PLUGIN_WANT_STATE)
++#define DISTRHO_LV2_USE_EVENTS_OUT (DISTRHO_PLUGIN_WANT_MIDI_OUTPUT || DISTRHO_PLUGIN_WANT_STATE || DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT)
+ 
+ // --------------------------------------------------------------------------------------------------------------------
+ 
+@@ -707,7 +707,10 @@ void lv2_generate_ttl(const char* const basename)
+ # if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
+             pluginString += "        atom:supports midi:MidiEvent ;\n";
+ # endif
+-# if DISTRHO_PLUGIN_WANT_STATE
++# if DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT
++            pluginString += "        atom:supports <" LV2_PATCH__Message "> ;\n";
++            pluginString += "        lv2:designation lv2:control ;\n";
++# elif DISTRHO_PLUGIN_WANT_STATE
+             if (hasHostVisibleState)
+             {
+                 pluginString += "        atom:supports <" LV2_PATCH__Message "> ;\n";

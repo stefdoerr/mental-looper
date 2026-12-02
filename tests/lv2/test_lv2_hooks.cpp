@@ -68,6 +68,14 @@ static std::string bundleDir;
 static int portIndex(const std::string& ttlPath, const std::string& symbol);
 static float gIn[128], gInR[128], gOut[128], gRight[128], gClick[128], gPorts[128];  // gPorts[i]: port i's lv2:default
 static LV2_Atom_Sequence gEvents = { { sizeof(LV2_Atom_Sequence_Body), 0 }, { 0, 0 } };  // lv2_events_in: empty
+// lv2_events_out: the host sets atom.size to the buffer's capacity before every run (armEventsOut), the plugin
+// leaves a sequence there.
+static struct { LV2_Atom_Sequence seq; uint8_t data[131072]; } gEventsOut;
+static void armEventsOut()
+{
+    gEventsOut.seq.atom.size = sizeof(LV2_Atom_Sequence_Body) + sizeof(gEventsOut.data);
+    gEventsOut.seq.atom.type = 0;
+}
 
 // Each control port's lv2:default, from the generated TTL next to the .so.
 static void readDefaults(const std::string& ttlPath)
@@ -92,8 +100,10 @@ static void connectAll(const LV2_Descriptor* d, LV2_Handle h)
     d->connect_port(h, 2, gOut);       // the loops, left
     d->connect_port(h, 3, gRight);     // the loops, right
     d->connect_port(h, 4, gClick);     // the Click output
-    d->connect_port(h, 5, &gEvents);   // DPF's events-in port (time position), before the parameters
-    for (uint32_t i = 6; i < 128; ++i)
+    d->connect_port(h, 5, &gEvents);   // DPF's events-in port (time position)
+    d->connect_port(h, 6, &gEventsOut); // DPF's events-out port (the face's patch messages), before the parameters
+    armEventsOut();
+    for (uint32_t i = 7; i < 128; ++i)
         d->connect_port(h, i, &gPorts[i]);
 }
 
@@ -292,7 +302,7 @@ static void widgetRedrawsWhenProgressMoves(const LV2_Descriptor* d, const std::s
 {
     gDraws.clear();
     const int rec = portIndex(ttlPath, "rec");
-    CHECK(rec == 6);                       // after audio in left and right, loop out left and right, click out and events in
+    CHECK(rec == 7);                       // after audio in left and right, loop out left and right, click out, events in and out
     LV2_Handle h = d->instantiate(d, 48000, bundleDir.c_str(), fullFeatures);
     connectAll(d, h);
     d->activate(h);
@@ -343,15 +353,15 @@ static void onlyVolumePortsHaveRangeSteps(const std::string& ttlPath)
     CHECK(withSteps == "\"volume\"=133 \"volume_1\"=133 \"volume_2\"=133 \"volume_3\"=133 \"volume_4\"=133 ");
 }
 
-// The pieces ports go before Bypass: slot at kLv2FirstParam (6: two audio inputs, three outputs) + kParamSlot (76), piece at
+// The pieces ports go before Bypass: slot at kLv2FirstParam (7: two audio inputs, three outputs, events in and out) + kParamSlot (76), piece at
 // + kParamPiece (79); then the face's five outputs (progress at + 80, song_step at + 84), Bypass (+ 85), then Snap
 // (+ 86); 87 parameters in all.
 static void piecePortsBeforeBypass(const std::string& ttlPath)
 {
-    CHECK(portIndex(ttlPath, "slot") == 6 + 76 && portIndex(ttlPath, "piece") == 6 + 79);
-    CHECK(portIndex(ttlPath, "file") == 6 + 80 && portIndex(ttlPath, "trim_end") == 6 + 82);
-    CHECK(portIndex(ttlPath, "progress") == 6 + 83 && portIndex(ttlPath, "song_step") == 6 + 87);
-    CHECK(portIndex(ttlPath, "snap") == 6 + 89);
+    CHECK(portIndex(ttlPath, "slot") == 7 + 76 && portIndex(ttlPath, "piece") == 7 + 79);
+    CHECK(portIndex(ttlPath, "file") == 7 + 80 && portIndex(ttlPath, "trim_end") == 7 + 82);
+    CHECK(portIndex(ttlPath, "progress") == 7 + 83 && portIndex(ttlPath, "song_step") == 7 + 87);
+    CHECK(portIndex(ttlPath, "snap") == 7 + 89);
     std::ifstream ttl(ttlPath);
     std::string tok;
     int controls = 0;
@@ -379,7 +389,7 @@ static void addressedRecGetsLabel(const LV2_Descriptor* d, const std::string& tt
 {
     gHmiCalls.clear();
     const int idx = portIndex(ttlPath, "rec");
-    CHECK(idx == 6);
+    CHECK(idx == 7);
     LV2_Handle h = d->instantiate(d, 48000, bundleDir.c_str(), fullFeatures);
     connectAll(d, h);
     d->activate(h);
@@ -394,6 +404,29 @@ static void addressedRecGetsLabel(const LV2_Descriptor* d, const std::string& tt
     const size_t n = gHmiCalls.size();
     d->run(h, 128);
     CHECK(gHmiCalls.size() == n);   // nothing changed: nothing sent
+    d->cleanup(h);
+}
+
+// The events-out port: declared with patch messages and room for mod-host's patch ring; the #face parameter readable.
+static void eventsOutPortDeclared(const std::string& ttlPath)
+{
+    std::ifstream t(ttlPath); const std::string ttl((std::istreambuf_iterator<char>(t)), std::istreambuf_iterator<char>());
+    CHECK(ttl.find("lv2:symbol \"lv2_events_out\"") != std::string::npos);
+    CHECK(ttl.find("patch#Message") != std::string::npos);
+    CHECK(ttl.find("rsz:minimumSize 131072") != std::string::npos);
+    CHECK(ttl.find("patch:readable") != std::string::npos && ttl.find("#face>") != std::string::npos);
+    CHECK(ttl.find("@PLUGIN_URI@") == std::string::npos);   // every placeholder of hmi.ttl.in filled in
+}
+
+// A run that writes nothing still leaves a valid, empty sequence on events-out.
+static void emptyRunLeavesAValidSequence(const LV2_Descriptor* d)
+{
+    LV2_Handle h = d->instantiate(d, 48000, bundleDir.c_str(), fullFeatures);
+    connectAll(d, h);
+    d->activate(h);
+    d->run(h, 128);
+    CHECK(gEventsOut.seq.atom.type == mapUri(nullptr, LV2_ATOM__Sequence));
+    CHECK(gEventsOut.seq.atom.size == sizeof(LV2_Atom_Sequence_Body));
     d->cleanup(h);
 }
 
@@ -431,6 +464,8 @@ int main(int argc, char** argv)
     onlyVolumePortsHaveRangeSteps(so.substr(0, so.size() - 3) + ".ttl");
     piecePortsBeforeBypass(so.substr(0, so.size() - 3) + ".ttl");
     footswitchPortsAreMomentary(so.substr(0, so.size() - 3) + ".ttl");
+    eventsOutPortDeclared(so.substr(0, so.size() - 3) + ".ttl");
+    emptyRunLeavesAValidSequence(d);
     rmdir(pieces);   // nothing saved: still empty
     REPORT();
 }

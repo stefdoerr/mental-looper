@@ -53,11 +53,12 @@ START_NAMESPACE_DISTRHO
 
 static_assert(!(DISTRHO_PLUGIN_WANT_STATE || DISTRHO_PLUGIN_WANT_MIDI_INPUT || DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
                 || DISTRHO_PLUGIN_WANT_LATENCY),
-              "paramFromLv2Index assumes no LV2 event port but time position's, and no latency port");
+              "paramFromLv2Index assumes no LV2 event ports but time position's and the patch output, and no latency port");
 
-// LV2 index of the first parameter: after the audio ports and, with time position, DPF's events-in port
-// (no state, MIDI or latency ports).
-constexpr uint32_t kLv2FirstParam = DISTRHO_PLUGIN_NUM_INPUTS + DISTRHO_PLUGIN_NUM_OUTPUTS + DISTRHO_PLUGIN_WANT_TIMEPOS;
+// LV2 index of the first parameter: after the audio ports, DPF's events-in port (time position) and events-out port
+// (the face's patch messages); no state, MIDI or latency ports.
+constexpr uint32_t kLv2FirstParam = DISTRHO_PLUGIN_NUM_INPUTS + DISTRHO_PLUGIN_NUM_OUTPUTS + DISTRHO_PLUGIN_WANT_TIMEPOS
+                                    + DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT;
 
 // LV2 port index -> parameter index.
 constexpr uint32_t paramFromLv2Index(uint32_t lv2Index)

@@ -64,5 +64,9 @@
 // From patches/dpf-lv2-hooks.patch: the plugin answers LV2 extension_data()
 // (MOD HMI + aLabs widget notifications) via d_lv2PluginExtensionData().
 #define DISTRHO_PLUGIN_WANT_LV2_EXTENSION_DATA                1
+// Also from the patch: an lv2_events_out port (right after lv2_events_in) the plugin writes the face's patch:Set
+// messages to via d_lv2PluginWriteEvents(). mod-host sizes its patch-message ring from the port's rsz:minimumSize.
+#define DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT                  1
+#define DISTRHO_PLUGIN_MINIMUM_BUFFER_SIZE                    131072
 
 #endif // DISTRHO_PLUGIN_INFO_H_INCLUDED

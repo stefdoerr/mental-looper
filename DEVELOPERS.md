@@ -42,7 +42,11 @@ build target that compiles DPF code first runs `make dpf-patch`, which applies
 `patches/dpf-lv2-hooks.patch` to its working tree (a no-op once applied). The patch adds
 `d_nextLv2Features` (the host's features, non-null only inside the `Plugin` constructor
 of an LV2 build) and, with `DISTRHO_PLUGIN_WANT_LV2_EXTENSION_DATA`, forwards unknown
-`extension_data()` URIs to the plugin's `d_lv2PluginExtensionData()`. The vendored
+`extension_data()` URIs to the plugin's `d_lv2PluginExtensionData()`. With
+`DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT` it adds an `lv2_events_out` port (right after
+`lv2_events_in`, declared with `patch:Message`) and calls the plugin's
+`d_lv2PluginWriteEvents()` once per `run()` to write events there: the face's waveform
+frame. An old patched tree (without that hook) is reset and re-patched. The vendored
 headers live in `plugins/MentalLooper/hmi/`, the matching TTL lines in
 `plugins/MentalLooper/hmi.ttl.in`, and `make test-lv2` checks it all with a fake LV2 host.
 To change the patch, edit the files under `dpf/` and run

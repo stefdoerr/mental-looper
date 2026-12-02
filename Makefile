@@ -87,10 +87,15 @@ endif
 # The dpf submodule stays pinned and pristine in git (.gitmodules: ignore =
 # dirty); patches/dpf-lv2-hooks.patch is applied to its working tree here. It
 # passes the host's LV2 features to the plugin constructor and forwards
-# extension_data() to the plugin (see DEVELOPERS.md). The grep makes this a
-# no-op once applied, e.g. inside the read-only cross-build containers.
+# extension_data() to the plugin, and lets it write patch messages to an
+# events-out port (see DEVELOPERS.md). The grep makes this a no-op once
+# applied, e.g. inside the read-only cross-build containers; a tree patched
+# with an older patch (no d_lv2PluginWriteEvents) is reset and re-patched.
 dpf-patch:
-	@grep -q d_nextLv2Features dpf/distrho/src/DistrhoPlugin.cpp || git -C dpf apply ../patches/dpf-lv2-hooks.patch
+	@if ! grep -q d_lv2PluginWriteEvents dpf/distrho/DistrhoPlugin.hpp; then \
+		if grep -q d_nextLv2Features dpf/distrho/src/DistrhoPlugin.cpp; then git -C dpf checkout -- .; fi; \
+		git -C dpf apply ../patches/dpf-lv2-hooks.patch; \
+	fi
 
 # dpf-makefile-action runs `make features` (to print DPF's detected build
 # features) before building. Our top-level Makefile isn't a DPF Makefile, so
@@ -130,7 +135,7 @@ ttl: plugin dpf/utils/lv2_ttl_generator
 	done
 	@# HMI / widget declarations DPF can't emit (generate-ttl.sh rewrites the
 	@# TTL fresh each build, so this never stacks).
-	sed 's|@PLUGIN_URI@|$(PLUGIN_URI)|' $(PLUGIN_DIR)/hmi.ttl.in >> $(BUNDLE)/$(BUNDLE_NAME).ttl
+	sed 's|@PLUGIN_URI@|$(PLUGIN_URI)|g' $(PLUGIN_DIR)/hmi.ttl.in >> $(BUNDLE)/$(BUNDLE_NAME).ttl
 
 dpf/utils/lv2_ttl_generator:
 	$(MAKE) -C dpf/utils/lv2-ttl-generator
