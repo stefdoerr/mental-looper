@@ -12,6 +12,8 @@ constexpr float    kPreRollMs = 10.0f;      // an auto-record start keeps this m
 constexpr float    kSyncGraceMs = 150.0f;   // Sync: a press this late after a bar line counts as on it
 constexpr float    kSilenceFloor = 5.0e-4f, kSoftClipKnee = 0.7079f, kMaxBudgetMb = 400.0f;
 constexpr uint32_t kMaxPendingOps = 32;
+constexpr uint32_t kWaveChunk = 256;         // samples per waveform bin (Looper::waveBars)
+constexpr uint32_t kWaveScanPerBlock = 4096; // a rescanned track's samples per process() call
 constexpr float    kCentre = 0.70710678f;   // -3 dB: the constant-power pan law's centre, the mix's last gain
 constexpr float    kSnapDefault = 0.25f, kSnapMax = 0.5f;   // Snap: a fraction of a loop (see Looper::setSnap)
 inline uint32_t msToSamples(float ms, double sr) { return uint32_t(ms * sr / 1000.0 + 0.5); }

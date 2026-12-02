@@ -116,6 +116,10 @@ public:
         if (!(peaks_ = static_cast<uint8_t*>(std::calloc(nPeaks_, 1)))) return fail();
         if (!(seam_ = static_cast<float*>(std::calloc(seamCap_, sizeof(float))))) return fail();
         if (!(seamR_ = static_cast<float*>(std::calloc(seamCap_, sizeof(float))))) return fail();
+        nWave_ = rawCap_ / kWaveChunk + 1;
+        for (Part& pt : parts_)
+            for (Track& tr : pt)
+                for (uint8_t*& w : tr.wave) if (!(w = static_cast<uint8_t*>(std::calloc(nWave_, 1)))) return fail();
         const uint64_t track = uint64_t(cap_) * sizeof(float), least = track + (uint64_t(16) << 20);
         uint64_t bytes = poolBytes ? poolBytes : kTracks * track + (uint64_t(kMaxBudgetMb) << 20);
         while (bytes > SIZE_MAX || !pool_.reserve(size_t(bytes))) {
@@ -239,6 +243,7 @@ public:
                     used = rec_ < recFadeIn_ ? float(rec_) / float(fadeIn_) : 1.0f;
                     const float vr = seeIn(rt, false, *s = x * used, xr * used);
                     if (rt.right) if (float* q = sample(rt, rt.bufR, rec_)) *q = vr;   // refused: FULL closes it next
+                    waveRaise(rt, rec_, *s, rt.right ? vr : *s);
                     ++rec_;
                     rawPut(x, xr);                       // the raw take: unfaded, in step with rec_
                 }
@@ -276,6 +281,9 @@ public:
         if (rawPost_) postRoll(n);                      // after a first close: once per block, not per sample
         if (gValid_) modPh_ = phaseIn(modPh_ + n, spb_);  // MOD's grid moves on: once per block, never with Sync off
         if (restLeft_ && (restLeft_ -= std::min(restLeft_, n)) == 0) auditionTrim();   // heard from the next block
+        waveFollow(cur(), n);                            // the bins the play heads finished
+        if (out_ >= 0) waveFollow(parts_[out_], n);
+        waveScan();                                      // a track whose audio changed out of sight: a little per block
     }
 
     // Only one track records at a time: a press while another track records or overdubs first closes that one
@@ -753,6 +761,42 @@ public:
     uint32_t recordedSamples() const { return recTrack_ >= 0 && rec_ > recD_ ? rec_ - recD_ : 0; }
     double sampleRate() const { return sr_; }
     bool enabled() const { return enabled_; }
+    // The face's waveform of the current part's track t, n bars of samplesPerBar samples of track time each (as
+    // trackPosition() counts it; the first take: 0..recordedSamples()): bar k is the loudest bin starting in its span
+    // (none starts there: the one it lies in), 0..255. side 1: the right side (a track without one: its audio).
+    // Returns n, 0 for an empty track. Cheap: no sample is read, only the bins.
+    uint32_t waveBars(int t, int side, uint8_t* out, uint32_t n, double samplesPerBar) const {
+        if (!valid(t) || state(t) == TrackState::Empty || !nWave_) return 0;
+        const Track& tr = cur()[t];
+        const uint8_t* w = tr.wave[side && tr.right ? 1 : 0];
+        const bool first = recTrack_ == t, onto = !first && tr.state == TrackState::Recording;
+        const uint64_t len = first || onto ? uint64_t(nWave_) * kWaveChunk : tr.len, phase = tr.phase;   // linear: no wrap
+        if (!len) return 0;
+        for (uint32_t k = 0; k < n; ++k) {
+            uint64_t a = uint64_t(k * samplesPerBar), b = std::max(a + 1, uint64_t((k + 1) * samplesPerBar));
+            if (onto) {                                  // index = track time - phase; nothing before the phase
+                if (b <= phase) { out[k] = 0; continue; }
+                a = std::max(a, phase) - phase; b -= phase;
+            } else if (!first) {                         // index = (track time - phase) mod len
+                const uint64_t c = b - a;
+                a = (a % len + len - phase % len) % len; b = a + c;
+            }
+            uint8_t m = 0;
+            bool any = false;
+            auto bins = [&](uint64_t x, uint64_t y) {    // the bins starting in index [x, y)
+                for (uint64_t q = (x + kWaveChunk - 1) / kWaveChunk; q * kWaveChunk < y && q < nWave_; ++q) {
+                    m = std::max(m, w[q]); any = true;
+                }
+            };
+            bins(a, std::min(b, len));
+            if (b > len) bins(0, std::min(b - len, len));   // past the track's end: its beginning
+            if (!any) { const uint64_t q = std::min(a, len - 1) / kWaveChunk; if (q < nWave_) m = w[q]; }
+            out[k] = m;
+        }
+        return n;
+    }
+    // Part p's track t holds audio (any part; not Empty).
+    bool hasAudio(int p, int t) const { return p >= 0 && p < kParts && inRange(t) && parts_[p][t].state != TrackState::Empty; }
     bool rightInputSeen() const { return rightSeen_; }   // the right input has passed the floor since init()
 
     // Saved pieces. A save takes a snapshot here, and a worker thread writes it out while the audio thread plays on; a
@@ -851,6 +895,7 @@ public:
         rawW_ = std::max(len, e); rawOn_ = false; rawPost_ = 0;
         cur()[0].state = TrackState::Playing;
         applyTrim(false);
+        for (int p = 0; p < kParts; ++p) waveDirtyPart(p);
         ++changes_;
         tp_ = Transport::Stopped;
     }
@@ -871,6 +916,7 @@ public:
             }
         }
         part_ = m.part; cp_ = &parts_[part_];
+        for (int p = 0; p < kParts; ++p) waveDirtyPart(p);
         for (int i = 0; i < kSteps; ++i) setStep(i, m.stepPart[i], m.stepReps[i]);   // L set, running: no switch
         setSong(m.song);
         tp_ = Transport::Stopped;
@@ -1013,6 +1059,12 @@ private:
         Ramp pl{1.0f, 1.0f}, pr{1.0f, 1.0f};
         bool on = true;
         bool baseUndone = false;         // the base is on top of the redo stack
+        // The waveform: per kWaveChunk samples of buf (index order) the largest |sample|, 0..255, left and right (a
+        // mono track: both the same). init() allocates them for parts_, never for snap_. See waveRaise().
+        uint8_t* wave[2] = {nullptr, nullptr};
+        uint32_t wavePos = 0;            // pos at the last block's end (waveFollow())
+        uint32_t waveHi = 0;             // bins [0, waveHi) may be non-zero
+        bool waveDirty = false;          // the audio changed out of sight (a load, a trim): rescan
     };
     using Part = Track[kTracks];
     Part& cur() { return *cp_; }                         // a pointer kept with part_: several uses per sample
@@ -1230,7 +1282,7 @@ private:
         for (uint32_t i = 0; i < back; ++i) {
             const uint32_t k = (histW_ + ringLen_ - back + i) % ringLen_, at = i < lead ? cap_ - lead + i : i - lead;
             const float v = hist_[k] * fadeInGain(i), vr = seeIn(tr, false, v, histR_[k] * fadeInGain(i));
-            if (float* s = sample(tr, at)) *s = v;
+            if (float* s = sample(tr, at)) { *s = v; waveRaise(tr, at, v, tr.right ? vr : v); }
             if (tr.right) if (float* s = sample(tr, tr.bufR, at)) *s = vr;
         }
         rec_ = back - lead;
@@ -1493,6 +1545,60 @@ private:
         vr = 0.0f;
         return 0.0f;
     }
+    // The waveform bins (waveBars()). Every write raises the bin it lands in; once per block each bin the play head
+    // finished is recomputed from the buffer (so it goes down after an undo, off or not); the rest by waveScan().
+    static uint8_t waveByte(float a) { return a >= 1.0f ? 255 : uint8_t(a * 255.0f); }
+    void waveRaise(Track& tr, uint32_t i, float s, float sr) {   // per sample written at index i (sr: the right side)
+        const uint32_t k = i / kWaveChunk;
+        if (k >= nWave_) return;
+        const uint8_t a = waveByte(std::fabs(s)), b = waveByte(std::fabs(sr));
+        if (a > tr.wave[0][k]) tr.wave[0][k] = a;
+        if (b > tr.wave[1][k]) tr.wave[1][k] = b;
+        if (k >= tr.waveHi) tr.waveHi = k + 1;
+    }
+    void waveBin(Track& tr, uint32_t k, uint32_t end) {  // bin k, ending at index end, from the buffer
+        const uint32_t from = k * kWaveChunk;
+        const float m = tr.buf.peak(pool_, from, end - from);
+        tr.wave[0][k] = waveByte(m);
+        tr.wave[1][k] = waveByte(tr.right ? tr.bufR.peak(pool_, from, end - from) : m);
+        if (k >= tr.waveHi) tr.waveHi = k + 1;
+    }
+    // Once per block: the bins P's play heads finished since the last block (a jump: those of the block's last n
+    // samples; reading the buffer is the truth either way).
+    void waveFollow(Part& P, uint32_t n) {
+        for (Track& tr : P) {
+            const uint32_t to = tr.pos, from = tr.wavePos, len = tr.len;
+            tr.wavePos = to;
+            if (to == from || !len || tr.state == TrackState::Empty || !tr.wave[0]) continue;
+            uint32_t d = from < len ? (to + len - from) % len : len;
+            if (d > n) d = std::min(n, len);
+            for (uint32_t a = (to + len - d) % len; d;) {
+                const uint32_t e = std::min(len, (a / kWaveChunk + 1) * kWaveChunk), k = std::min(d, e - a);
+                a += k; d -= k;
+                if (a == e && (e - 1) / kWaveChunk < nWave_) { waveBin(tr, (e - 1) / kWaveChunk, e); if (a == len) a = 0; }
+            }
+        }
+    }
+    void waveZero(Track& tr) {                           // its buffer emptied: the bins it used
+        if (!tr.wave[0]) return;                         // a snapshot track keeps none
+        for (uint8_t* w : tr.wave) std::memset(w, 0, tr.waveHi);
+        tr.waveHi = 0;
+        tr.waveDirty = false;
+    }
+    // At most kWaveScanPerBlock samples of the current part's first dirty track, its bins recomputed in index order.
+    void waveScan() {
+        int t = 0;
+        while (t < kTracks && !cur()[t].waveDirty) ++t;
+        if (t == kTracks) return;
+        Track& tr = cur()[t];
+        if (scanTr_ != &tr) { scanTr_ = &tr; scanI_ = 0; }
+        const uint32_t len = std::min(tr.len, (nWave_ - 1) * kWaveChunk);
+        const uint32_t end = std::min(len, scanI_ + kWaveScanPerBlock);
+        for (; scanI_ < end; scanI_ += kWaveChunk) waveBin(tr, scanI_ / kWaveChunk, std::min(len, scanI_ + kWaveChunk));
+        if (scanI_ >= len) { tr.waveDirty = false; scanTr_ = nullptr; }
+    }
+    void markWave(Track& tr) { tr.waveDirty = true; if (scanTr_ == &tr) scanTr_ = nullptr; }   // a scan under way restarts
+    void waveDirtyPart(int p) { for (Track& tr : parts_[p]) markWave(tr); }
     // Per sample while a switch's outgoing part finishes (see switchPart()): it ramps out, its pending ops and punch-out
     // fades go on (their share of the input counts in used: a copy's echo does not), its playheads move on. Once none of
     // its tracks sounds or writes, it freezes.
@@ -1552,8 +1658,11 @@ private:
         float used = 0.0f;
         if (tr.tailEnd) {                                // tail of the first recording, g: 1 -> 0 over T = tailEnd
             const float g = float(tr.tailEnd - tr.tailAt) / float(tr.tailEnd), v = x * g, vr = seeIn(tr, true, v, xr * g);
-            if (float* s = sample(tr, tr.tailAt)) *s += v;
-            if (tr.right) if (float* s = sample(tr, tr.bufR, tr.tailAt)) *s += vr;
+            float* s = sample(tr, tr.tailAt);
+            if (s) *s += v;
+            float* q = tr.right ? sample(tr, tr.bufR, tr.tailAt) : s;
+            if (q && q != s) *q += vr;
+            if (s) waveRaise(tr, tr.tailAt, *s, q ? *q : *s);
             used += g;
             if (++tr.tailAt == tr.tailEnd) tr.tailEnd = 0;
         }
@@ -1583,7 +1692,9 @@ private:
         vr = seeIn(tr, wr.layer >= 0 || &wr == &tr.fade, v, vr);   // an overdub's, or a closed take's fade: heard
         if (float* s = sample(tr, wr.w)) {
             *s += v;
-            if (tr.right) { if (float* q = sample(tr, tr.bufR, wr.w)) *q += vr; else { vr = 0.0f; wr.full = true; } }
+            float* q = tr.right ? sample(tr, tr.bufR, wr.w) : s;
+            if (q) { if (q != s) *q += vr; } else { vr = 0.0f; wr.full = true; }
+            waveRaise(tr, wr.w, *s, q ? *q : *s);
         }
         else { v = vr = 0.0f; wr.full = true; }
         if (wr.layer >= 0 && !wr.lost) store(tr, wr, v);
@@ -1674,6 +1785,7 @@ private:
         }
     }
     void abortTake(Track& tr) {                          // a recording none of which was heard: every block goes back
+        waveZero(tr);
         tr.buf.clear(pool_); tr.bufR.clear(pool_);
         tr.right = tr.deciding = false;
     }
@@ -1794,6 +1906,7 @@ private:
         dropLayers(tr);                                  // first: it hands layers still read to their ops
         for (uint32_t k = 0; k < tr.nOps; ++k) if (tr.ops[k].owns) { tr.ops[k].d.release(pool_); tr.ops[k].dR.release(pool_); }
         tr.nOps = 0;
+        waveZero(tr);
         tr.buf.clear(pool_);
         tr.bufR.clear(pool_);
         tr.right = false;
@@ -1975,6 +2088,13 @@ private:
         d.groupSeq = s.groupSeq; d.monoLayer = -1;                                         // fade decides on its own
         d.state = TrackState::Playing;
         d.len = s.len; d.pos = s.pos; d.phase = s.phase;
+        if (d.wave[0] && s.wave[0]) {                    // the bins of the used range (a snapshot track keeps none)
+            const uint32_t n = std::min(nWave_, s.len / kWaveChunk + 1);
+            for (int i = 0; i < 2; ++i) std::memcpy(d.wave[i], s.wave[i], n);
+            d.waveHi = n;
+            d.waveDirty = s.waveDirty;
+            d.wavePos = d.pos;
+        }
         for (uint32_t k = 0; k < s.nOps; ++k) {
             Op& o = d.ops[k] = s.ops[k];
             o.layer = -1;
@@ -2023,6 +2143,7 @@ private:
     // the old End, so the change itself does not click.
     void applyTrim(bool running) {
         Track& tr = cur()[trim_.track];
+        markWave(tr);                                    // its origin moves
         const uint32_t oldEnd = appEnd_, len = trim_.end - trim_.start;
         if (!trim_.swapped) {
             tr.buf.swapWith(rawBuf_);
@@ -2110,6 +2231,7 @@ private:
         if (!trim_.open) return;
         if (trim_.swapped) {
             Track& tr = cur()[trim_.track];
+            markWave(tr);
             sides(tr, [&](TrackBuf& b) {
                 b.zeroFrom(pool_, tr.len);                                  // past the loop
                 b.zero(pool_, 0u - b.origin(), 0u);                         // before it (raw 0 to the origin)
@@ -2158,7 +2280,10 @@ private:
         reset();                                         // returns the blocks while the pool still exists (raw too)
         dropSnapshot();
         for (Part& pt : parts_)                          // a buffer's table stays to its next init
-            for (Track& tr : pt) { delete[] tr.layers; tr.layers = nullptr; }
+            for (Track& tr : pt) {
+                delete[] tr.layers; tr.layers = nullptr;
+                for (uint8_t*& w : tr.wave) { std::free(w); w = nullptr; }
+            }
         std::free(hist_); hist_ = nullptr;
         std::free(histR_); histR_ = nullptr;
         std::free(histUsed_); histUsed_ = nullptr;
@@ -2210,6 +2335,9 @@ private:
     static constexpr uint32_t kPeakChunk = 1024;   // raw samples per peak (the Trim widget's waveform)
     uint8_t* peaks_ = nullptr;
     uint32_t nPeaks_ = 0, trimRev_ = 0;
+    uint32_t nWave_ = 0;                // waveform bins per track side (Track::wave)
+    const Track* scanTr_ = nullptr;     // the dirty track being rescanned (waveScan()), and the index it got to
+    uint32_t scanI_ = 0;
     float* seam_ = nullptr;             // the seam's regions as they were (seamCap_ samples, init)
     float* seamR_ = nullptr;            // the right side's
     uint32_t seamCap_ = 0, seamA_ = 0, seamAn_ = 0, seamB_ = 0, seamBn_ = 0;

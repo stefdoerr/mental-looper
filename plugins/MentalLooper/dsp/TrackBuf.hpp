@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 #include <cassert>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -44,6 +45,17 @@ public:
         uint32_t m = i - lo_;
         if (m >= kB) { seek(p, (i + org_) / kB); m = i - lo_; }
         return rp_[m];
+    }
+    // The largest |sample| over indices [i, i + n), straight from the blocks (no get() cache moved).
+    float peak(const BlockPool& p, uint32_t i, uint32_t n) const {
+        float m = 0.0f;
+        for (uint32_t r = i + org_; n;) {
+            const uint32_t k = std::min(n, kB - r % kB), b = r / kB;
+            if (b < n_ && tab_[b] >= 0)
+                for (const float *s = p.data(tab_[b]) + r % kB, *e = s + k; s < e; ++s) m = std::max(m, std::fabs(*s));
+            r += k; n -= k;
+        }
+        return m;
     }
     float raw(const BlockPool& p, uint32_t r) const { return get(p, r - org_); }   // modulo 2^32, as lo_
 
