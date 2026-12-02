@@ -16,6 +16,7 @@
 #include "lv2/atom.h"
 #include "lv2/atom-util.h"
 #include "lv2/buf-size.h"
+#include "lv2/control-input-port-change-request.h"
 #include "lv2/options.h"
 #include "lv2/urid.h"
 #include "alabs-hmi-widgets.h"
@@ -472,6 +473,38 @@ static void faceFrameReachesTheHost(const LV2_Descriptor* d)
     d->cleanup(h);
 }
 
+// The plugin mirrors a track's Volume to the selected-track proxy (and back) through the host's port change request:
+// the index it asks for is the LV2 port's, past the events-out port (a miss lands on the port before: on_4, onoff).
+static std::vector<std::pair<uint32_t, float>> gRequests;
+static LV2_ControlInputPort_Change_Status requestChange(LV2_ControlInputPort_Change_Request_Handle, uint32_t i, float v)
+{
+    gRequests.push_back({i, v});
+    return LV2_CONTROL_INPUT_PORT_CHANGE_SUCCESS;
+}
+
+static void portChangeRequestsHitTheirPort(const LV2_Descriptor* d, const std::string& ttlPath)
+{
+    static LV2_ControlInputPort_Change_Request req = { nullptr, requestChange };
+    static LV2_Feature reqFeature = { LV2_CONTROL_INPUT_PORT_CHANGE_REQUEST_URI, &req };
+    static const LV2_Feature* const features[] = { &gOptionsFeature, &gMapFeature, &reqFeature, nullptr };
+    const int vol = portIndex(ttlPath, "volume"), vol1 = portIndex(ttlPath, "volume_1");
+    CHECK(vol > 0 && vol1 > 0);
+    LV2_Handle h = d->instantiate(d, 48000, bundleDir.c_str(), features);
+    connectAll(d, h);
+    d->activate(h);
+    d->run(h, 128);
+    gRequests.clear();
+    gPorts[vol1] = -6;                          // track 1 is selected: Volume follows it
+    d->run(h, 128);
+    CHECK(gRequests.size() == 1 && gRequests[0].first == uint32_t(vol) && gRequests[0].second == -6.0f);
+    gRequests.clear();
+    gPorts[vol] = -12;                          // the proxy turned: track 1 takes it
+    d->run(h, 128);
+    CHECK(gRequests.size() == 1 && gRequests[0].first == uint32_t(vol1) && gRequests[0].second == -12.0f);
+    d->cleanup(h);
+    gPorts[vol] = gPorts[vol1] = 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) { std::printf("usage: %s <bundle>/<plugin>.so\n", argv[0]); return 2; }
@@ -509,6 +542,7 @@ int main(int argc, char** argv)
     eventsOutPortDeclared(so.substr(0, so.size() - 3) + ".ttl");
     emptyRunLeavesAValidSequence(d);
     faceFrameReachesTheHost(d);
+    portChangeRequestsHitTheirPort(d, so.substr(0, so.size() - 3) + ".ttl");
     rmdir(pieces);   // nothing saved: still empty
     REPORT();
 }

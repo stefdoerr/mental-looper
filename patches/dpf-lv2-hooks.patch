@@ -65,6 +65,19 @@ index 52dc9d76..c5deafda 100644
  #ifndef DISTRHO_PLUGIN_WANT_MIDI_AS_MPE
  # define DISTRHO_PLUGIN_WANT_MIDI_AS_MPE 0
  #endif
+diff --git a/distrho/src/DistrhoPluginInternal.hpp b/distrho/src/DistrhoPluginInternal.hpp
+index d0bef80a..c9fd4389 100644
+--- a/distrho/src/DistrhoPluginInternal.hpp
++++ b/distrho/src/DistrhoPluginInternal.hpp
+@@ -231,7 +231,7 @@ struct Plugin::PrivateData {
+ # if (DISTRHO_PLUGIN_WANT_MIDI_INPUT || DISTRHO_PLUGIN_WANT_STATE || DISTRHO_PLUGIN_WANT_TIMEPOS)
+         parameterOffset += 1;
+ # endif
+-# if (DISTRHO_PLUGIN_WANT_MIDI_OUTPUT || DISTRHO_PLUGIN_WANT_STATE)
++# if (DISTRHO_PLUGIN_WANT_MIDI_OUTPUT || DISTRHO_PLUGIN_WANT_STATE || DISTRHO_PLUGIN_WANT_LV2_PATCH_OUTPUT)
+         parameterOffset += 1;
+ # endif
+ #endif
 diff --git a/distrho/src/DistrhoPluginLV2.cpp b/distrho/src/DistrhoPluginLV2.cpp
 index d2791951..94a16d51 100644
 --- a/distrho/src/DistrhoPluginLV2.cpp
