@@ -607,6 +607,17 @@ def test_edited_step_past_the_end_is_not_faded():
     assert t.evaluate("s => getComputedStyle(document.querySelector(s)).outlineStyle", cell(7)) == "dashed"
 
 
+def test_full_song_keeps_the_layout():
+    box = "() => [...document.querySelectorAll('.ml-cell, .ml-ed')].map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; })"
+    t = face(step1_part=4)                                   # an empty song: step 1 loops
+    song_view(t)
+    empty = t.evaluate(box)
+    t = face(**song_ports(*[(3, 16)] * 16))                  # every step "D x16": the widest cell
+    song_view(t)
+    full = t.evaluate(box)
+    assert full == empty, (empty, full)
+
+
 def test_insert_shifts_steps():
     start = song_ports((0, 4), (1, 2))
     t = face(**start)
