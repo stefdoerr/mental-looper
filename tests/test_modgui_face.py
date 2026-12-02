@@ -603,6 +603,8 @@ def test_edited_step_past_the_end_is_not_faded():
     song_view(t)
     click(t, cell(7))
     assert has(t, cell(7), "dead") and t.evaluate("s => getComputedStyle(document.querySelector(s)).opacity", cell(7)) == "1"
+    t.add_style_tag(content="*{outline:0 !important}")    # mod-ui's main.css
+    assert t.evaluate("s => getComputedStyle(document.querySelector(s)).outlineStyle", cell(7)) == "dashed"
 
 
 def test_insert_shifts_steps():
