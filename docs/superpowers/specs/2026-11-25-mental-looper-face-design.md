@@ -1,5 +1,8 @@
 # Design: the Mental Looper face (modgui)
 
+> Superseded by the studio face: `2026-12-02-studio-face-design.md` (December 2026). The head, badge and title carry
+> over; the layout below no longer ships.
+
 Mockup: `2026-11-25-mental-looper-face-mockup.html`, next to this file. Open it in a browser. The box is the design;
 pick **Badge** for the on/off light (the user's choice; the mockup opens on Pedal light). The tiles under the box are
 the on/off lights the user turned down. **The mockup wins on any value** (sizes, positions, colours, shapes) that this

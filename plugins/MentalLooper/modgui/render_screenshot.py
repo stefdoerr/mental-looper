@@ -95,16 +95,26 @@ def load(browser, pose_js: str = "", scale: float = 1):
     return tab
 
 
-# The screenshot's pose, through the face script as mod-ui would drive it: screaming (looper 3), track 1, the bar at
-# 40 %, the mockup's song playing step 1. Transitions jump to their end, animations hold their first frame.
+# The screenshot's pose, through the face script as mod-ui would drive it: part A (B holds audio too) with three
+# tracks, track 1 stereo over two loops, track 2 two layers, track 3 recording (selected), from a synthetic #face frame
+# (hmi/FaceFrame.hpp). Transitions jump to their end, animations hold their first frame.
 POSE = """
 const host = document.querySelector('.pedal-host');
 const ev = o => mlFace(Object.assign({ icon: [host] }, o), { set_port_value() {} });
-const ports = { track: 1, volume: 0, song: 1, part: 0, ':bypass': 0, on_1: 1, on_2: 1, on_3: 1, on_4: 1 };
+const ports = { track: 3, part: 0, song: 0, ':bypass': 0, volume_1: -4.5, pan_1: -20, pan_2: 35, volume_3: 0 };
 const song = [[0, 4], [1, 2], [0, 4], [1, 4], [2, 2], [5, 1]];
 for (let s = 1; s <= 16; s++) { const [p, r] = song[s - 1] || [4, 1]; ports['step' + s + '_part'] = p; ports['step' + s + '_repeats'] = r; }
 ev({ type: 'start', ports: Object.entries(ports).map(([symbol, value]) => ({ symbol, value })) });
-for (const [symbol, value] of [['looper', 3], ['progress_loops', 1], ['progress', .4], ['song_step', 1]])
+const wave = (n, seed, amp) => Array.from({ length: n }, (_, k) => Math.max(0, Math.min(255, Math.round(amp *
+    (120 + 90 * Math.sin(k * .37 + seed) * Math.sin(k * .05 + 2 * seed) + 30 * Math.sin(k * 1.7))))));
+const tracks = [[2, 1, 1, 2, 64, wave(128, 1, 1), wave(128, 2, .6)], [2, 0, 2, 1, 64, wave(64, 3, .8), null],
+                [1, 0, 0, 1, 64, wave(39, 4, 1), null], [0, 0, 0, 0, 0, [], null]];
+const frame = [1, 0, 0b0111 | 1 << 4, 3000];
+for (const [st, stereo, layers, loops, bpl, L, R] of tracks) frame.push(st, stereo, layers, loops, bpl, L.length, ...L, ...(R || []));
+frame.push(0);
+ev({ type: 'change', uri: 'x#face', value: frame });
+for (const [symbol, value] of [['looper', 3], ['progress_loops', 2], ['progress', .3], ['pos_1', 1.6], ['pos_2', .6],
+                               ['pos_3', .6]])
     ev({ type: 'change', symbol, value });
 document.body.offsetWidth;
 document.getAnimations().forEach(a => a instanceof CSSTransition ? a.finish() : (a.pause(), a.currentTime = 0));
