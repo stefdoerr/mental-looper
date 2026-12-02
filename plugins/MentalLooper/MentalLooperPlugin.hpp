@@ -149,7 +149,9 @@ public:
     // to a load, when nothing is due, or when space is short (it goes out next time).
     uint32_t writeFaceEvents(void* buf, uint32_t space)
     {
-        if (fUridFace == 0 || fLent) return 0;
+        // A host that gives less room than the largest frame (one that ignores rsz:minimumSize) gets no frames: the forge
+        // would write a vector header whose elements don't fit.
+        if (fUridFace == 0 || fLent || space < 128 + sizeof fFrame) return 0;
         const double sr = getSampleRate();
         bool changing = fEngine.changes() != fFaceChanges || fEngine.part() != fFacePart || fEngine.songPass() != fFacePass;
         for (int t = 0; t < ouro::kTracks && !changing; ++t)

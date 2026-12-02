@@ -70,7 +70,14 @@ function (event, funcs) {
             drawLane(st, m[1] - 1);
             if (+m[1] === st.sel) { readout(st); pip(st); }
         }
-        else if (sym === 'part') { st.part = clamp(Math.round(v), 0, 3); parts(st); }
+        else if (sym === 'part') {
+            // The plugin writes the part to play next back to this port: once it has shown the armed new part, any
+            // other value means the engine dropped it (REC, STOP, Clear All, Song on, a load) or the knob moved.
+            st.part = clamp(Math.round(v), 0, 3);
+            if (st.armed >= 0 && st.part === st.armed) st.armedSeen = true;
+            else if (st.armed >= 0 && st.armedSeen) st.armed = -1;
+            parts(st);
+        }
         else if (sym === 'song') { st.port.song = v > 0.5; q('.ml-song').classList.toggle('lit', st.port.song); drawSong(st); }
         else if (sym === 'rec') { st.port.rec = v > 0.5; root.classList.toggle('ml-rec-on', st.port.rec); }
         else if (sym === 'new_part') st.port.new_part = v > 0.5;
@@ -404,6 +411,7 @@ function (event, funcs) {
             var cur = st.frame ? st.frame.part : st.part;
             if (st.armed >= 0) { st.armed = -1; send('part', cur); return; }
             st.armed = (cur + 1) % 4;
+            st.armedSeen = false;
             parts(st);
             press('new_part');
         });

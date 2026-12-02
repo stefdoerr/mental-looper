@@ -660,6 +660,19 @@ def test_song_switch_writes_song():
     assert has(t, ".ml-song", "lit")
 
 
+def test_new_part_cancelled_by_the_engine():
+    # A REC press, STOP, Clear All or Song on drops a waiting new part; the plugin writes the part port back to the
+    # current part, and + NEW must stop promising B.
+    t = face(track=2)
+    send_frame(t, frame(mask=0b0011, tracks=[track(), track()]))
+    click(t, ".ml-new")
+    chg(t, "part", 1)                                       # the plugin: B is queued
+    assert has(t, ".ml-new", "armed") and has(t, '.ml-pt[data-part="1"]', "queued")
+    chg(t, "part", 0)                                       # the plugin: dropped
+    assert not has(t, ".ml-new", "armed") and not has(t, '.ml-pt[data-part="1"]', "queued")
+    assert "→" not in text(t, ".ml-pstate"), text(t, ".ml-pstate")
+
+
 if __name__ == "__main__":
     from playwright.sync_api import sync_playwright
     failed = 0

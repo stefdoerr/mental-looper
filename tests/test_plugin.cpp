@@ -1286,6 +1286,13 @@ static void frameFollowsTheSongPass() {
     }
     CHECK(!"no pass change in a quiet stretch");
 }
+// A host that gives events-out less room than the frame (one that ignores rsz:minimumSize) gets nothing, not a
+// vector whose header claims elements that were never written.
+static void frameSkipsAShortBuffer() {
+    freshLv2(); runN(1);
+    for (uint32_t space : {64u, 100u, 200u, 4096u}) CHECK(plug().writeFaceEvents(gEvents, space) == 0);
+    CHECK(plug().writeFaceEvents(gEvents, sizeof gEvents) > 0);
+}
 static void frameAtMostTenTimesASecond() {
     freshLv2(); runFace(10); pressB();
     gSent = 0; runFace(375);                                         // 1 s of the first take
@@ -1485,7 +1492,7 @@ int main()
     faceLooperFollowsTheEngine(); faceShowsAnAutoRecArm(); faceShowsASyncHeldPress(); faceFirstTakeWinsOverAWaitingClose();
     faceIgnoresARestartWaitingForItsLine(); faceProgressMovesAtMost30TimesASecond(); faceSongStep();
     newPartPortStartsANewPart(); posOutputsFollowTracks(); frameRepeatsEverySecond(); frameAtMostTenTimesASecond();
-    frameFollowsTheSongPass();
+    frameFollowsTheSongPass(); frameSkipsAShortBuffer();
     gPlugin.reset();
     ouro::pieces::removeTree(dir);
     REPORT();

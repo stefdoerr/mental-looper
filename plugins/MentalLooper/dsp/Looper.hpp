@@ -766,6 +766,12 @@ public:
     // trackPosition() counts it; the first take: 0..recordedSamples()): bar k is the loudest bin starting in its span
     // (none starts there: the one it lies in), 0..255. side 1: the right side (a track without one: its audio).
     // Returns n, 0 for an empty track. Cheap: no sample is read, only the bins.
+    // The largest of bins [q0, q1): a plain byte max, kept out of line so it vectorizes.
+    static __attribute__((noinline)) uint8_t peakOf(const uint8_t* w, uint32_t q0, uint32_t q1) {
+        uint8_t m = 0;
+        for (uint32_t q = q0; q < q1; ++q) m = w[q] > m ? w[q] : m;
+        return m;
+    }
     uint32_t waveBars(int t, int side, uint8_t* out, uint32_t n, double samplesPerBar) const {
         if (!valid(t) || state(t) == TrackState::Empty || !nWave_) return 0;
         const Track& tr = cur()[t];
@@ -784,10 +790,10 @@ public:
             }
             uint8_t m = 0;
             bool any = false;
-            auto bins = [&](uint64_t x, uint64_t y) {    // the bins starting in index [x, y)
-                for (uint64_t q = (x + kWaveChunk - 1) / kWaveChunk; q * kWaveChunk < y && q < nWave_; ++q) {
-                    m = std::max(m, w[q]); any = true;
-                }
+            auto bins = [&](uint64_t x, uint64_t y) {    // the bins starting in index [x, y): one plain byte max
+                const uint32_t q0 = uint32_t(std::min<uint64_t>((x + kWaveChunk - 1) / kWaveChunk, nWave_));
+                const uint32_t q1 = uint32_t(std::min<uint64_t>((y + kWaveChunk - 1) / kWaveChunk, nWave_));
+                if (q0 < q1) { m = std::max(m, peakOf(w, q0, q1)); any = true; }
             };
             bins(a, std::min(b, len));
             if (b > len) bins(0, std::min(b - len, len));   // past the track's end: its beginning
