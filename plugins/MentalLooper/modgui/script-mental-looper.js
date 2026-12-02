@@ -47,10 +47,10 @@ function (event, funcs) {
     // ----------------------------------------------------------------------------------------------------- follow
     function apply(st, sym, v) {
         var m;
-        if (sym === ':bypass') root.classList.toggle('ml-off', v > 0.5);
+        if (sym === ':bypass') { root.classList.toggle('ml-off', v > 0.5); for (var b = 0; b < 4; b++) drawLane(st, b); }
         else if (sym === 'looper') { st.looper = Math.round(v); state(st); }
-        else if (sym === 'progress') { st.progress = v; eyes(st); readout(st); }
-        else if (sym === 'progress_loops') { st.loops = Math.max(1, Math.round(v)); eyes(st); readout(st); }
+        else if (sym === 'progress') { st.progress = v; eyes(st); }
+        else if (sym === 'progress_loops') { st.loops = Math.max(1, Math.round(v)); eyes(st); }
         else if (sym === 'take_secs') { st.takeSecs = Math.max(0, v); readout(st); }
         else if (sym === 'song_step') st.songStep = Math.round(v);
         else if (sym === 'track') {
@@ -58,11 +58,16 @@ function (event, funcs) {
             qa('.ml-lane').forEach(function (l) { l.classList.toggle('sel', +l.getAttribute('data-track') === st.sel); });
             q('.ml-rec').textContent = 'REC / DUB · ' + st.sel;
             parts(st);
+            readout(st);
         }
         else if ((m = /^on_([1-4])$/.exec(sym))) { st.on[m[1] - 1] = v > 0.5 ? 1 : 0; drawLane(st, m[1] - 1); }
         else if ((m = /^volume_([1-4])$/.exec(sym))) { st.vol[m[1] - 1] = Math.round(v * 2) / 2; strips(st, m[1] - 1); }
         else if ((m = /^pan_([1-4])$/.exec(sym))) { st.pan[m[1] - 1] = Math.round(v); strips(st, m[1] - 1); }
-        else if ((m = /^pos_([1-4])$/.exec(sym))) { st.pos[m[1] - 1] = Math.max(0, v); drawLane(st, m[1] - 1); }
+        else if ((m = /^pos_([1-4])$/.exec(sym))) {
+            st.pos[m[1] - 1] = Math.max(0, v);
+            drawLane(st, m[1] - 1);
+            if (+m[1] === st.sel) readout(st);
+        }
         else if (sym === 'part') { st.part = clamp(Math.round(v), 0, 3); parts(st); }
         else if (sym === 'song') { st.port.song = v > 0.5; q('.ml-song').classList.toggle('lit', st.port.song); }
         else if (sym === 'rec') { st.port.rec = v > 0.5; root.classList.toggle('ml-rec-on', st.port.rec); }
@@ -105,13 +110,13 @@ function (event, funcs) {
         var d = Math.floor(Math.max(0, s) * 10 + 1e-6), r = d % 600;
         return Math.floor(d / 600) + ':' + (r < 100 ? '0' : '') + Math.floor(r / 10) + '.' + r % 10;
     }
-    // The selected track's place in the loop and which of its loops plays; the first take shows its time.
+    // The selected track's place in its loop (pos_n: loops into the track) and which of its loops plays; the first
+    // take (pos_n: seconds) shows its time.
     function readout(st) {
-        var first = st.looper === 4, x = st.progress * st.loops, pass = Math.min(Math.floor(x), st.loops - 1);
-        var loopMs = st.frame ? st.frame.loopMs : 0;
+        var first = st.looper === 4, x = st.pos[st.sel - 1], loopMs = st.frame ? st.frame.loopMs : 0;
         q('.ml-ro-lbl').textContent = first ? 'TAKE' : 'LOOP';
         q('.ml-ro-time').textContent = clock(first ? st.takeSecs : (x - Math.floor(x)) * loopMs / 1000);
-        q('.ml-ro-pass').textContent = first ? 'NEW LOOP' : 'PASS ' + (pass + 1);
+        q('.ml-ro-pass').textContent = first ? 'NEW LOOP' : 'PASS ' + (Math.floor(x) + 1);
     }
 
     function paintKey(st, sym) {
@@ -152,7 +157,13 @@ function (event, funcs) {
 
     function frameIn(st, f) {
         if (!f) return;
-        if (!st.frame || f.part !== st.frame.part) { st.part = f.part; st.armed = -1; }   // a switch happened
+        var prev = st.frame;
+        if (!prev || f.part !== prev.part) { st.part = f.part; st.armed = -1; }   // a switch happened
+        for (var k = 0; k < 4; k++) {                    // an overdub starts: keep the bars it started from
+            var a = prev && prev.part === f.part ? prev.tracks[k] : null;
+            if (f.tracks[k].state !== 3) st.dubFrom[k] = null;
+            else if (!st.dubFrom[k] && a && a.state !== 3 && a.L.length) st.dubFrom[k] = a;
+        }
         st.frame = f;
         parts(st);
         readout(st);
@@ -185,7 +196,9 @@ function (event, funcs) {
             + (st.queued >= 0 ? ' → <em>' + PN[st.queued] + '</em> AT LOOP END' : '');
     }
 
-    // Lane t's state word, classes and meta line from the frame. The waveform is drawn in Task 6.
+    // Lane t from the frame and pos_n: state word, classes, meta line and the waveform. Bars span the whole track
+    // (playing, overdubbing: its loops), the take so far within the loops it has reached (recording onto the loop), or
+    // the whole width (the first take). Pink behind the playhead, black ahead; a thin line per loop boundary.
     function drawLane(st, t) {
         var l = lane(t), tr = st.frame ? st.frame.tracks[t] : null, s = tr ? tr.state : 0, off = !st.on[t];
         l.classList.toggle('empty', !s);
@@ -200,6 +213,63 @@ function (event, funcs) {
         else if (s) meta = (st.frame.loopMs * tr.loops / 1000).toFixed(1) + ' s · ×' + tr.loops
                            + (tr.layers ? ' · ' + tr.layers + (tr.layers > 1 ? ' LAYERS' : ' LAYER') : '');
         l.querySelector('.ml-meta').textContent = meta;
+        l.querySelector('.ml-stamp').textContent = s === 3 ? 'DUB · LAYER ' + (tr.layers + 1) : 'REC';
+        paint(st, t, l.querySelector('canvas'), s ? tr : null);
+    }
+
+    function paint(st, t, c, tr) {
+        var dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+        if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+            c.width = Math.round(w * dpr);
+            c.height = Math.round(h * dpr);
+        }
+        var g = c.getContext('2d');
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, w, h);
+        if (!tr || !w) return;
+        var n = tr.L.length, pos = st.pos[t], mid = h / 2, s = h / 2 - 4, first = !tr.bpl, rec = tr.state === 1;
+        var lpb = tr.bpl > 0 ? 1 / tr.bpl : -tr.bpl;                    // loops per bar
+        var span = first ? Math.max(n, 1) : rec ? Math.max(1, Math.ceil(pos - 1e-9)) : Math.max(1, tr.loops);
+        var unit = first ? 1 : lpb;                                      // a bar's length in span units
+        var head = first ? span : Math.min(pos, span);                  // the playhead in span units
+        var old = tr.state === 3 ? st.dubFrom[t] : null;
+        g.fillStyle = 'rgba(0,0,0,.25)';
+        if (!first) for (var k = 1; k < span; k++) g.fillRect(Math.round(w * k / span), 0, 1, h);
+        // A bar per column group: when there are more bars than pixels, each column shows the loudest under it.
+        var bw = unit / span * w, step = bw >= 1 ? 1 : Math.ceil(1 / bw);
+        for (var b = 0; b < n; b += step) {
+            var e = Math.min(n, b + step), top = 0, bot = 0, was = -1;
+            for (var j = b; j < e; j++) {
+                top = Math.max(top, tr.L[j]);
+                bot = Math.max(bot, tr.R ? tr.R[j] : tr.L[j]);
+                if (old && j < old.L.length) was = Math.max(was, old.L[j]);
+            }
+            var played = (b + (e - b) / 2) * unit < head;
+            if (rec && !played) continue;                                // a new take draws in as it is recorded
+            var x = b * bw, wid = Math.max(.8, (e - b) * bw - (bw >= 2 ? 1 : 0));
+            g.fillStyle = played ? '#ff3d8b' : '#111';
+            g.fillRect(x, mid - top / 255 * s, wid, top / 255 * s);
+            g.fillRect(x, mid, wid, bot / 255 * s);
+            if (played && was >= 0 && was !== top) {                     // where the layer under the dub peaked
+                g.fillStyle = '#111';
+                g.fillRect(x, mid - was / 255 * s - 1, wid, 2);
+                g.fillRect(x, mid + was / 255 * s - 1, wid, 2);
+            }
+        }
+        g.fillStyle = '#111';
+        g.fillRect(0, mid - .5, w, 1);
+        var px = Math.min(w - 1.5, Math.max(1.5, head / span * w));
+        g.fillRect(px - 1.5, 0, 3, h);
+        g.beginPath();
+        g.moveTo(px - 6, 0);
+        g.lineTo(px + 6, 0);
+        g.lineTo(px, 7);
+        g.closePath();
+        g.fillStyle = '#ff3d8b';
+        g.fill();
+        g.strokeStyle = '#111';
+        g.lineWidth = 1.5;
+        g.stroke();
     }
 
     // ------------------------------------------------------------------------------------------------------ write
@@ -280,5 +350,12 @@ function (event, funcs) {
             press('new_part');
         });
         q('.ml-song').addEventListener('click', function () { send('song', st.port.song ? 0 : 1); });
+
+        if (window.ResizeObserver) {
+            var ro = new ResizeObserver(function (es) {
+                es.forEach(function (e) { drawLane(st, +e.target.closest('.ml-lane').getAttribute('data-track') - 1); });
+            });
+            qa('.ml-lane canvas').forEach(function (c) { ro.observe(c); });
+        }
     }
 }

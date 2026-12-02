@@ -411,6 +411,131 @@ def test_two_faces_independent():
     assert has(t, lane(3), "sel") and not has(t, lane(1), "empty")
 
 
+# ------------------------------------------------------------------------------------------------ waveforms (Task 6)
+# Pixels of lane n's canvas: {x: [(r, g, b, a) per row]}, read from its backing store (device pixels).
+PIXELS = """([n, f0, f1]) => {
+    const c = document.querySelector('.ml-lane[data-track="' + n + '"] canvas'), g = c.getContext('2d');
+    const x0 = Math.floor(f0 * c.width), x1 = Math.max(x0 + 1, Math.floor(f1 * c.width));
+    const d = g.getImageData(x0, 0, x1 - x0, c.height).data, cols = [];
+    for (let x = 0; x < x1 - x0; x++) {
+        const col = [];
+        for (let y = 0; y < c.height; y++) { const i = (y * (x1 - x0) + x) * 4; col.push([d[i], d[i + 1], d[i + 2], d[i + 3]]); }
+        cols.push(col);
+    }
+    return { w: c.width, h: c.height, cols };
+}"""
+
+
+def pixels(t, n, f0, f1):
+    return t.evaluate(PIXELS, [n, f0, f1])
+
+
+def pink(p):
+    return p[3] > 200 and p[0] > 200 and p[1] < 120 and p[2] > 100
+
+
+def black(p):
+    return p[3] > 200 and max(p[:3]) < 70
+
+
+def ink(p):
+    return p[3] > 40
+
+
+def playing(t, tr, pos, loop_ms=2000, n=1):
+    send_frame(t, frame(mask=1 << (n - 1), loop_ms=loop_ms, tracks=[EMPTY] * (n - 1) + [tr]))
+    chg(t, "pos_%d" % n, pos)
+
+
+def test_played_audio_is_pink():
+    t = face()
+    playing(t, track(level=200), .5)
+    behind, ahead = pixels(t, 1, .24, .26), pixels(t, 1, .74, .76)
+    assert any(pink(p) for col in behind["cols"] for p in col), "no pink behind the playhead"
+    assert not any(pink(p) for col in ahead["cols"] for p in col), "pink ahead of the playhead"
+    assert any(black(p) for col in ahead["cols"] for p in col), "no black bars ahead of the playhead"
+    head = pixels(t, 1, .495, .505)                          # the playhead: a black line top to bottom
+    assert any(all(black(p) or pink(p) for p in col[8:]) for col in head["cols"]), "no playhead at 50 %"
+
+
+def test_stereo_draws_two_sides():
+    t = face()
+    tr = track(stereo=1)
+    tr["L"], tr["R"] = [255] * 64, [25] * 64
+    playing(t, tr, .9)
+    px = pixels(t, 1, .3, .4)
+    mid = px["h"] // 2
+    up = max(sum(ink(p) for p in col[:mid - 1]) for col in px["cols"])
+    down = max(sum(ink(p) for p in col[mid + 1:]) for col in px["cols"])
+    assert up > 2 * down > 0, (up, down)
+    assert has(t, lane(1), "stereo") and shown(t, lane(1, ".ml-lr-l"))
+
+
+def test_recording_draws_behind_playhead():
+    t = face()
+    playing(t, track(state=1, n=26, level=150), .4)
+    assert has(t, lane(1), "rec")
+    px = pixels(t, 1, .45, 1)
+    mid = px["h"] // 2
+    stray = [x for x, col in enumerate(px["cols"]) for y, p in enumerate(col) if ink(p) and abs(y - mid) > 1]
+    assert not stray, "ink right of 45 %%: %d pixels" % len(stray)
+    assert any(pink(p) for col in pixels(t, 1, .2, .3)["cols"] for p in col)
+
+
+def test_long_take_squeezes_at_loop_end():
+    t = face()
+    playing(t, track(state=1, loops=2, n=77, level=100), 1.2)
+    px = pixels(t, 1, .495, .505)
+    assert any(ink(col[3]) and not pink(col[3]) for col in px["cols"]), "no loop boundary at 50 %"
+    assert not any(ink(col[3]) for col in pixels(t, 1, .2, .3)["cols"]), "a boundary where none belongs"
+
+
+def test_overdub_ticks():
+    t = face()
+    playing(t, track(level=100), .5)
+    send_frame(t, frame(mask=1, tracks=[track(state=3, level=200)]))
+    assert has(t, lane(1), "dub") and text(t, lane(1, ".ml-stamp")) == "DUB · LAYER 2"
+    px = pixels(t, 1, .2, .3)
+    mid, s = px["h"] / 2, px["h"] / 2 - 4
+    old = round(mid - 100 / 255 * s)
+    assert any(black(col[y]) for col in px["cols"] for y in range(old - 2, old + 2)), "no tick at the old height"
+    ahead = pixels(t, 1, .7, .8)
+    assert not any(black(col[y]) and pink(col[y + 3]) for col in ahead["cols"] for y in range(old - 2, old + 2))
+
+
+def test_first_take_fills_lane():
+    t = face()
+    playing(t, track(state=1, loops=0, bpl=0, n=15, level=150), 1.5)
+    for f in (.01, .5, .97):
+        assert any(pink(p) for col in pixels(t, 1, f, f + .02)["cols"] for p in col), f
+    assert text(t, lane(1, ".ml-meta")) == "RECORDING · 1.5 S"
+
+
+def test_meta_text():
+    t = face()
+    playing(t, track(loops=2, layers=1, n=128), .3, loop_ms=3000)
+    assert text(t, lane(1, ".ml-meta")) == "6.0 s · ×2 · 1 LAYER"
+    playing(t, track(state=1, loops=2, n=90), 1.4)
+    assert text(t, lane(1, ".ml-meta")) == "RECORDING · 1.4 LOOPS"
+
+
+def test_readout_follows_selected_track():
+    t = face(track=2)
+    send_frame(t, frame(mask=3, loop_ms=2000, tracks=[track(), track(loops=2, n=128)]))
+    chg(t, "pos_1", .9)
+    chg(t, "pos_2", 1.25)
+    assert text(t, ".ml-ro-time") == "0:00.5" and text(t, ".ml-ro-pass") == "PASS 2", (text(t, ".ml-ro-time"), text(t, ".ml-ro-pass"))
+    chg(t, "track", 1)
+    assert text(t, ".ml-ro-time") == "0:01.8" and text(t, ".ml-ro-pass") == "PASS 1"
+
+
+def test_canvas_follows_device_pixels():
+    t = face()
+    playing(t, track(), .5)
+    w, cw = t.evaluate("() => { const c = document.querySelector('.ml-lane canvas'); return [c.width, c.clientWidth]; }")
+    assert w == cw, (w, cw)                                    # dpr 1 here: one backing pixel per CSS pixel
+
+
 if __name__ == "__main__":
     from playwright.sync_api import sync_playwright
     failed = 0
