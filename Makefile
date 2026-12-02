@@ -162,7 +162,7 @@ modgui: ttl
 	done
 	@# The beta's face says so in its fine print.
 ifeq ($(BETA),1)
-	sed -i 's|ML-4<br>|ML-4 BETA<br>|' $(BUNDLE)/modgui/icon-$(PLUGIN).html
+	sed -i 's|>ML-4 ·|>ML-4 BETA ·|' $(BUNDLE)/modgui/icon-$(PLUGIN).html
 endif
 	@# Beginner PDF manual -> "documentation" button in the plugin info
 	@# dialog (referenced from modgui.ttl). Copied under a FIXED name so a

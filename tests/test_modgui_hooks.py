@@ -26,9 +26,10 @@ css    = re.sub(r"/\*.*?\*/", "", read("stylesheet-mental-looper.css"), flags=re
            .replace("{{{cns}}}", "__CNS__").replace("{{{ns}}}", "")
 SCOPE  = ".ml-pedal__CNS__"
 
-KEY_PORTS = ["onoff", "stop_play", "undo", "redo", "clear_track", "clear_all"]
+KEY_PORTS = ["stop_play", "undo", "redo", "clear_track", "clear_all"]
 ROLES     = {"drag-handle", "bypass", "bypass-light", "input-audio-port", "output-audio-port"}
-OUTPUTS   = {"progress", "progress_loops", "looper", "take_secs", "song_step"}
+POS       = {"pos_1", "pos_2", "pos_3", "pos_4"}
+OUTPUTS   = {"progress", "progress_loops", "looper", "take_secs", "song_step"} | POS
 
 
 def tags(attr_re):
@@ -55,11 +56,6 @@ def button(attr_name, value):
     m = re.search(r'(<button[^>]*\b' + attr_name + '="' + value + r'"[^>]*>)(.*?)</button>', html, re.DOTALL)
     assert m, f"no button with {attr_name}={value}"
     return m.group(1), m.group(2)
-
-
-def test_knob_ports():
-    ports = {attr(t, "mod-port-symbol") for t in tags(r'mod-role="input-control-port"')}
-    assert ports == {"volume"}, ports
 
 
 def test_roles():
@@ -118,12 +114,6 @@ def test_animations_compositor_only():
         assert props <= {"transform", "opacity"}, f"animates {props - {'transform', 'opacity'}}"
 
 
-def test_knob_image_has_strip():
-    # Without a background-image strip mod-ui's film widget never initialises: the knob can't be dragged.
-    bodies = [body for sel, body in css_rules() if sel.endswith(".mod-knob-image")]
-    assert any(re.search(r"background-image:\s*url\(/resources/knobs/clear\.png", b) for b in bodies)
-
-
 def test_head_baked():
     m = re.search(r"<!-- ml-head:begin -->(.*?)<!-- ml-head:end -->", html, re.DOTALL)
     assert m, "head markers missing"
@@ -141,29 +131,97 @@ def test_monitored_outputs():
     assert set(re.findall(r'"([^"]+)"', m.group(1))) == OUTPUTS
 
 
-def test_static_defaults():
-    # What the face shows before its script runs (a fresh pedal, mod-ui's drag-in preview): nothing recorded, an empty
-    # bar, track 1, part A, 0 dB, and the default song (step 1 A x1, then Loop).
-    root = re.search(r'<div class="([^"]*)"', html).group(1).split()
-    assert "ml-st-0" in root, root
-    assert "sel" in classes(button("data-track", "1")[0]) and "sel" not in classes(button("data-track", "2")[0])
-    assert "sel" in classes(button("data-part", "0")[0])
-    tag, body = button("data-step", "1")
-    assert re.sub(r"\s", "", body) == "<b>A</b><small>×1</small>" and "end" not in classes(tag), body
-    tag, body = button("data-step", "2")
-    assert "<b>↺</b>" in body and "end" in classes(tag) and "dead" not in classes(tag)
-    for s in range(3, 17):
-        assert "dead" in classes(button("data-step", str(s))[0]), s
-    knob = tags(r'class="[^"]*\bml-knob\b')[0]
-    assert re.search(r"--v:\s*0\.9091", attr(knob, "style") or ""), knob
-    assert re.search(r'class="ml-db">0\.0 dB<', html)
-    prog = tags(r'class="[^"]*\bml-prog\b')[0]
-    assert re.search(r"--p:\s*0\b", attr(prog, "style") or ""), prog
+def tag_with(cls, attr_name=None, value=None):
+    """The opening tag of the first element with class cls (and attr_name=value)."""
+    for t in tags(r'class="[^"]*\b' + re.escape(cls) + r'\b'):
+        if cls in classes(t) and (attr_name is None or attr(t, attr_name) == value):
+            return t
+    raise AssertionError(f"no .{cls}" + (f"[{attr_name}={value}]" if attr_name else ""))
 
+
+def inner(tag):
+    """The HTML of the div that opens with tag, up to its matching </div>."""
+    start = html.index(tag)
+    depth = 0
+    for m in re.finditer(r"<(/?)div\b", html[start:]):
+        depth += -1 if m.group(1) else 1
+        if not depth:
+            return html[start:start + m.start()]
+    raise AssertionError(f"unclosed {tag}")
+
+
+def test_lanes_and_parts():
+    lanes = [t for t in tags(r'class="[^"]*\bml-lane\b') if "ml-lane" in classes(t)]
+    assert [attr(t, "data-track") for t in lanes] == ["1", "2", "3", "4"], lanes
+    for t in lanes:
+        body = inner(t)
+        for c in ("ml-tn", "ml-tstate", "ml-stereo", "ml-wv", "ml-stamp", "ml-meta", "ml-empty", "ml-on", "ml-vol",
+                  "ml-pan", "ml-fill", "ml-val"):
+            assert re.search(r'class="(?:[^"]* )?' + c + r'[ "]', body), f"{t} has no .{c}"
+        assert "<canvas" in body, f"{t} has no canvas"
+    parts = [attr(t, "data-part") for t in tags(r'class="[^"]*\bml-pt\b') if "ml-pt" in classes(t)]
+    assert parts == ["0", "1", "2", "3"], parts
+    for p in parts:
+        body = button("data-part", p)[1]
+        assert "ml-marks" in body and len(re.findall(r"<s\b", body)) == 4, f"part {p} needs .ml-marks with 4 marks"
+    assert len([t for t in tags(r'class="[^"]*\bml-new\b') if "ml-new" in classes(t)]) == 1
+    for c in ("ml-parts", "ml-pstate", "ml-song", "ml-tabs", "ml-readout", "ml-ro-time", "ml-ro-pass", "ml-rec",
+              "ml-key-label", "ml-grid", "ml-panel", "ml-songsw", "ml-ed-title", "ml-seg", "ml-rep-minus",
+              "ml-rep-val", "ml-rep-plus", "ml-ins", "ml-del", "ml-foot", "ml-views"):
+        tag_with(c)
+    assert [attr(t, "data-view") for t in tags(r"<button[^>]*data-view=")] == ["tracks", "song"]
+    seg = inner(tag_with("ml-seg"))
+    assert re.findall(r'data-part="(\d)"', seg) == ["0", "1", "2", "3", "4", "5"], seg
+    cells = [attr(t, "data-step") for t in tags(r'class="[^"]*\bml-cell\b')]
+    assert cells == [str(i) for i in range(1, 17)], cells
+
+
+def test_views_share_height():
+    rules = css_rules()
+    views = [b for sel, b in rules if sel == SCOPE + " .ml-views"]
+    assert views and re.search(r"display:\s*grid", views[0]), "the views share one grid cell"
+    kids = [b for sel, b in rules if sel == SCOPE + " .ml-views > *"]
+    assert kids and re.search(r"grid-area:\s*1\s*/\s*1", kids[0]), "both views in grid-area: 1 / 1"
+    hidden = [b for sel, b in rules if "data-view" in sel and "visibility" in b]
+    assert hidden and all(re.search(r"visibility:\s*hidden", b) and "display" not in b for b in hidden), \
+        "the hidden view keeps its box (visibility, not display)"
+
+
+def test_size():
+    body = [b for sel, b in css_rules() if sel == SCOPE][0]
+    assert re.search(r"(?<![-\w])width:\s*760px", body) and re.search(r"(?<![-\w])height:\s*551px", body), body
+    shot = open(os.path.join(MODGUI, "render_screenshot.py"), encoding="utf-8").read()
+    assert "WIDTH, HEIGHT = 760, 551" in shot
+
+
+def test_static_defaults():
+    # What the face shows before its script runs (a fresh pedal, mod-ui's drag-in preview): nothing recorded, the
+    # TRACKS view, part A, track 1, every lane empty at 0 dB / centre, and the default song (step 1 A x1, then Loop).
+    root = re.search(r'<div class="([^"]*)"([^>]*)>', html)
+    assert "ml-st-0" in root.group(1).split(), root.group(1)
+    assert 'data-view="tracks"' in root.group(2), root.group(0)
+    assert "sel" in classes(button("data-view", "tracks")[0]) and "sel" not in classes(button("data-view", "song")[0])
+    assert "sel" in classes(button("data-part", "0")[0])
+    assert "sel" in classes(tag_with("ml-lane", "data-track", "1"))
+    assert "sel" not in classes(tag_with("ml-lane", "data-track", "2"))
+    for n in "1234":
+        lane = tag_with("ml-lane", "data-track", n)
+        assert "empty" in classes(lane), lane
+        body = inner(lane)
+        assert re.search(r'class="ml-tstate">EMPTY<', body), n
+        assert re.search(r'class="ml-val">0\.0 dB<', body) and re.search(r'class="ml-val">C<', body), n
+        assert re.search(r'class="ml-fill" style="[^"]*width:\s*90\.91%', body), n
+    assert "edit" in classes(tag_with("ml-cell", "data-step", "1"))
+    tag = tag_with("ml-cell", "data-step", "2")
+    assert "end" in classes(tag) and "dead" not in classes(tag), tag
+    for s in range(3, 17):
+        assert "dead" in classes(tag_with("ml-cell", "data-step", str(s))), s
+    assert re.search(r'class="ml-rep-val">×1<', html)
 
 
 def test_script_hooks():
-    for p in KEY_PORTS + ["rec", "track", "part", "song", "volume", "stop_clear", ":bypass"] + sorted(OUTPUTS):
+    # pos_n joins the script's ports in Task 5 (the script rewrite).
+    for p in KEY_PORTS + ["rec", "track", "part", "song", "volume", "stop_clear", ":bypass"] + sorted(OUTPUTS - POS):
         assert f"'{p}'" in js, f"script must handle {p}"
     assert "event.icon[0]" in js and "set_port_value" in js
 

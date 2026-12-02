@@ -1,18 +1,18 @@
 /*
- * Mental Looper — MOD pedal stylesheet (the Fluoro face with the Mohawk head).
+ * Mental Looper — MOD pedal stylesheet (the studio face: lanes, parts and the song grid, with the Mohawk head).
  *
- * Design: docs/superpowers/specs/2026-11-25-mental-looper-face-design.md; the mockup next to it is the reference for
- * every pixel value. The rules from Boreas and Sitar that keep a restyled face working in mod-ui:
+ * Design: docs/superpowers/specs/2026-12-02-studio-face-design.md; the mockup next to it is the reference for every
+ * pixel value. The rules from Boreas and Sitar that keep a restyled face working in mod-ui:
  *   - Every selector carries {{{cns}}} (mod-ui renders it per plugin URI + version and keeps each loaded version's
  *     stylesheet in <head>, so without it a stable and a beta copy on one page restyle each other). @keyframes names
  *     are ml-prefixed and carry {{{cns}}} too.
  *   - font-family is always !important: mod-ui's main.css forces *{font-family:"cooper hewitt" !important}. Fonts are
  *     bundled (fonts/, OFL) under plugin-unique family names.
  *   - Only transform and opacity animate (the compositor runs those off the main thread), so a board with several
- *     Mental Loopers stays cheap. The script animates nothing: it sets classes, --v, --p and the eyes' angle.
+ *     Mental Loopers stays cheap. The mockup's blinks change colours; here they blink by opacity.
  *   - box-sizing: border-box everywhere; the footswitch's z-index is pinned (pedals.css sets 20).
  *
- * NOTE: the pedal size (520 x 420) must match WIDTH/HEIGHT in render_screenshot.py.
+ * NOTE: the pedal size (760 x 551, both views) must match WIDTH/HEIGHT in render_screenshot.py.
  */
 
 @font-face {
@@ -34,13 +34,15 @@
 }
 .ml-pedal{{{cns}}} {
     position: relative;
-    width: 520px;
-    height: 420px;
+    width: 760px;
+    height: 551px;
+    padding: 14px 22px 16px;
     border-radius: 12px;
     background: #f3e813;
     color: #111;
-    font-size: 15px;
-    line-height: 1.55;          /* the mockup's; mod-ui's pages set their own */
+    font-size: 13px;
+    line-height: normal;        /* the mockup's; mod-ui's pages set their own */
+    text-align: left;
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .2), 0 10px 24px rgba(0, 0, 0, .55);
     -webkit-user-select: none;
     user-select: none;
@@ -54,24 +56,14 @@
     pointer-events: none;
     opacity: .55;
     background: radial-gradient(circle, #ff3d8b 1.15px, transparent 1.6px) 0 0 / 6px 6px;
-    -webkit-mask: radial-gradient(ellipse 70% 65% at 50% 47%, transparent 55%, #000 100%);
-    mask: radial-gradient(ellipse 70% 65% at 50% 47%, transparent 55%, #000 100%);
+    -webkit-mask: radial-gradient(ellipse 75% 70% at 50% 47%, transparent 62%, #000 100%);
+    mask: radial-gradient(ellipse 75% 70% at 50% 47%, transparent 62%, #000 100%);
 }
 .ml-pedal{{{cns}}} .mod-drag-handle { position: absolute; inset: 0; z-index: 0; cursor: move; }
-.ml-pedal{{{cns}}} .ml-brand,
-.ml-pedal{{{cns}}} .ml-fine,
-.ml-pedal{{{cns}}} .ml-title,
-.ml-pedal{{{cns}}} .ml-head,
-.ml-pedal{{{cns}}} .ml-rec,
-.ml-pedal{{{cns}}} .ml-trk,
-.ml-pedal{{{cns}}} .ml-part,
-.ml-pedal{{{cns}}} .ml-trackbox,
+.ml-pedal{{{cns}}} .ml-hdr,
 .ml-pedal{{{cns}}} .ml-keys,
-.ml-pedal{{{cns}}} .ml-prog,
-.ml-pedal{{{cns}}} .ml-strip { position: absolute; z-index: 1; }
-.ml-pedal{{{cns}}} .ml-part > *,
-.ml-pedal{{{cns}}} .ml-trackbox > *,
-.ml-pedal{{{cns}}} .ml-strip > * { position: absolute; }
+.ml-pedal{{{cns}}} .ml-views { position: relative; z-index: 1; }
+.ml-pedal{{{cns}}} [hidden] { display: none !important; }
 .ml-pedal{{{cns}}} button {
     margin: 0;
     padding: 0;
@@ -80,32 +72,64 @@
     color: inherit;
     cursor: pointer;
     font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
 }
 .ml-pedal{{{cns}}} button:focus-visible { outline: 2px solid #ff3d8b; outline-offset: 2px; }
+.ml-pedal{{{cns}}} .ml-key,
+.ml-pedal{{{cns}}} .ml-key-label,
+.ml-pedal{{{cns}}} .ml-tabs button,
+.ml-pedal{{{cns}}} .ml-ro-time,
+.ml-pedal{{{cns}}} .ml-badge text,
+.ml-pedal{{{cns}}} .ml-pt,
+.ml-pedal{{{cns}}} .ml-new b,
+.ml-pedal{{{cns}}} .ml-song,
+.ml-pedal{{{cns}}} .ml-tn b,
+.ml-pedal{{{cns}}} .ml-tn .ml-tstate,
+.ml-pedal{{{cns}}} .ml-stamp,
+.ml-pedal{{{cns}}} .ml-empty,
+.ml-pedal{{{cns}}} .ml-wv::after,
+.ml-pedal{{{cns}}} .ml-on,
+.ml-pedal{{{cns}}} .ml-cell .ml-L,
+.ml-pedal{{{cns}}} .ml-cell.end .ml-r,
+.ml-pedal{{{cns}}} .ml-panel h4,
+.ml-pedal{{{cns}}} .ml-seg button,
+.ml-pedal{{{cns}}} .ml-rep button,
+.ml-pedal{{{cns}}} .ml-rep b,
+.ml-pedal{{{cns}}} .ml-row2 button,
+.ml-pedal{{{cns}}} .ml-songsw { font-family: "MentalLooperAnton", Impact, sans-serif !important; font-weight: 400; }
 
-/* ============================ Top row ============================ */
-.ml-pedal{{{cns}}} .ml-brand {
-    top: 20px; left: 0; right: 0;
-    text-align: center;
-    font-weight: 600; font-size: 8px; letter-spacing: .5em; text-indent: .5em;
+/* Blinks (queued part, armed + NEW, REC/DUB while writing, the REC stamp, STOP while a stop runs): by opacity. */
+.ml-pedal{{{cns}}} .ml-rec.live,
+.ml-pedal{{{cns}}} .ml-key.ml-stopping,
+.ml-pedal{{{cns}}} .ml-pt.queued,
+.ml-pedal{{{cns}}} .ml-new.armed,
+.ml-pedal{{{cns}}} .ml-stamp { animation: ml-blink{{{cns}}} .5s steps(2) infinite; }
+.ml-pedal{{{cns}}} .ml-pt.queued,
+.ml-pedal{{{cns}}} .ml-new.armed { animation-duration: .4s; }
+@keyframes ml-blink{{{cns}}} { 50% { opacity: .35; } }
+
+/* ============================ Header ============================ */
+.ml-pedal{{{cns}}} .ml-brand,
+.ml-pedal{{{cns}}} .ml-fine {
+    position: absolute;
+    z-index: 1;
+    top: 7px;
+    font-weight: 600; font-size: 7.5px; letter-spacing: .5em;
     color: #4a4300;
     pointer-events: none;
 }
-.ml-pedal{{{cns}}} .ml-fine {
-    top: 27px; right: 30px;
-    text-align: right;
-    font-weight: 600; font-size: 7.5px; letter-spacing: .18em; line-height: 1.6;
-    opacity: .75;
-    pointer-events: none;
-}
-.ml-pedal{{{cns}}} .ml-title { top: 22px; left: 0; width: 520px; height: 48px; pointer-events: none; }
+.ml-pedal{{{cns}}} .ml-brand { left: 0; right: 0; text-align: center; text-indent: .5em; }
+.ml-pedal{{{cns}}} .ml-fine { right: 22px; letter-spacing: .18em; opacity: .75; }
+.ml-pedal{{{cns}}} .ml-hdr { display: flex; align-items: center; gap: 14px; height: 74px; }
 
 /* The badge is the bypass light; the footswitch is a transparent hit area on top. pedals.css paints light images on
    .mod-light and sets .mod-footswitch{z-index:20}, hence the !important overrides. */
+.ml-pedal{{{cns}}} .ml-badge-box { position: relative; flex: none; width: 46px; height: 46px; }
 .ml-pedal{{{cns}}} .mod-light,
 .ml-pedal{{{cns}}} .mod-footswitch {
     position: absolute;
-    left: 26px; top: 22px;
+    left: 0; top: 0;
     width: 46px; height: 46px;
     margin: 0; padding: 0; border: 0;
     border-radius: 50%;
@@ -116,20 +140,24 @@
 .ml-pedal{{{cns}}} .mod-footswitch { z-index: 26 !important; cursor: pointer; }
 .ml-pedal{{{cns}}} .ml-badge { display: block; width: 100%; height: 100%; overflow: visible; }
 .ml-pedal{{{cns}}} .ml-badge-disc { fill: #ff3d8b; stroke: #111; stroke-width: 2.5; }
-.ml-pedal{{{cns}}} .ml-badge text {
-    font-family: "MentalLooperAnton", Impact, sans-serif !important;
-    font-size: 16px;
-    fill: #111;
-    text-anchor: middle;
-}
+.ml-pedal{{{cns}}} .ml-badge text { font-size: 16px; fill: #111; text-anchor: middle; }
 .ml-pedal{{{cns}}} .ml-badge .ml-badge-off { font-size: 13px; display: none; }
 .ml-pedal{{{cns}}} .ml-badge-shine { fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; opacity: .85; }
 .ml-pedal{{{cns}}} .mod-light.off .ml-badge-disc { fill: #fff; }
 .ml-pedal{{{cns}}} .mod-light.off .ml-badge-on { display: none; }
 .ml-pedal{{{cns}}} .mod-light.off .ml-badge .ml-badge-off { display: inline; }
 
+.ml-pedal{{{cns}}} .ml-title { flex: none; width: 300px; height: 58px; margin-left: -6px; object-fit: cover; pointer-events: none; }
+.ml-pedal{{{cns}}} .ml-tabs { flex: none; display: flex; margin-left: auto; border: 2.5px solid #111; border-radius: 3px; overflow: hidden; }
+.ml-pedal{{{cns}}} .ml-tabs button { padding: 5px 12px; background: #fff; font-size: 13px; letter-spacing: .06em; }
+.ml-pedal{{{cns}}} .ml-tabs button.sel { background: #111; color: #f3e813; }
+.ml-pedal{{{cns}}} .ml-readout { flex: none; width: 84px; text-align: right; line-height: 1.05; pointer-events: none; }
+.ml-pedal{{{cns}}} .ml-ro-lbl { font-size: 8px; font-weight: 700; letter-spacing: .22em; }
+.ml-pedal{{{cns}}} .ml-ro-time { font-size: 24px; font-variant-numeric: tabular-nums; }
+.ml-pedal{{{cns}}} .ml-ro-pass { font-size: 9px; font-weight: 700; letter-spacing: .14em; }
+
 /* ============================ The head ============================ */
-.ml-pedal{{{cns}}} .ml-head { left: 150px; top: 82px; width: 220px; height: 220px; overflow: visible; pointer-events: none; }
+.ml-pedal{{{cns}}} .ml-head { flex: none; width: 74px; height: 74px; margin-top: 6px; overflow: visible; pointer-events: none; }
 .ml-pedal{{{cns}}} .ml-skull { fill: #fff; stroke: #111; stroke-width: 4px; }
 .ml-pedal{{{cns}}} .ml-hair { fill: #ff3d8b; stroke: #111; stroke-width: 4px; stroke-linejoin: round; }
 .ml-pedal{{{cns}}} .ml-white { fill: #fff; stroke: #111; stroke-width: 4px; }
@@ -198,192 +226,311 @@
     50% { transform: translate(-1px, 1px) rotate(-1deg); }
     75% { transform: translate(1px, 1.5px) rotate(.6deg); }
 }
-@media (prefers-reduced-motion: reduce) {
-    .ml-pedal{{{cns}}} .ml-hd,
-    .ml-pedal{{{cns}}} .ml-mouth { animation: none !important; }
-    .ml-pedal{{{cns}}} .ml-brow { transition: none; }
-}
-
-/* The mouth is REC. */
-.ml-pedal{{{cns}}} .ml-rec { left: 208px; top: 202px; width: 104px; height: 82px; border-radius: 40%; }
-.ml-pedal{{{cns}}} .ml-rec:hover { outline: 1.5px dashed #ff3d8b; outline-offset: -3px; }
-
-/* ============================ Tracks, parts, the volume knob ============================ */
-.ml-pedal{{{cns}}} .ml-trk {
-    width: 28px; height: 28px;
-    border-radius: 50%;
-    border: 2px solid #111;
-    background: #fff;
-    color: #111;
-    font-family: "MentalLooperAnton", Impact, sans-serif !important;
-    font-size: 13px; line-height: 1; text-align: center;
-}
-.ml-pedal{{{cns}}} .ml-trk.sel { background: #111; color: #f6ec1a; }
-.ml-pedal{{{cns}}} .ml-trk.off { opacity: .35; text-decoration: line-through; }
-.ml-pedal{{{cns}}} .ml-t1 { left: 172.5px; top: 104.5px; }
-.ml-pedal{{{cns}}} .ml-t2 { left: 319.5px; top: 104.5px; }
-.ml-pedal{{{cns}}} .ml-t3 { left: 319.5px; top: 251.5px; }
-.ml-pedal{{{cns}}} .ml-t4 { left: 172.5px; top: 251.5px; }
-
-.ml-pedal{{{cns}}} .ml-part,
-.ml-pedal{{{cns}}} .ml-trackbox { top: 108px; width: 130px; height: 150px; }
-.ml-pedal{{{cns}}} .ml-part { left: 30px; }
-.ml-pedal{{{cns}}} .ml-trackbox { left: 360px; }
-.ml-pedal{{{cns}}} .ml-cap {
-    top: 0; left: 0; right: 0;
-    text-align: center;
-    font-weight: 800; font-size: 7.5px; letter-spacing: .3em; text-indent: .3em;
-    color: #4a4300;
-}
-.ml-pedal{{{cns}}} .ml-parts { top: 20px; left: 21px; width: 88px; display: grid; grid-template-columns: 40px 40px; gap: 8px; }
-.ml-pedal{{{cns}}} .ml-pt {
-    height: 28px;
-    border: 2px solid #111;
-    border-radius: 3px;
-    background: #fff;
-    color: #111;
-    box-shadow: 2px 2px 0 #111;
-    font-family: "MentalLooperAnton", Impact, sans-serif !important;
-    font-size: 15px;
-}
-.ml-pedal{{{cns}}} .ml-pt.sel { background: #ff3d8b; }
-
-/* Black keys with yellow Anton text; pink while pressed or while the port is on. */
+/* ============================ Keys (both views) ============================ */
+.ml-pedal{{{cns}}} .ml-keys { display: flex; gap: 8px; margin: 8px 0 10px; }
 .ml-pedal{{{cns}}} .ml-key {
+    flex: none;
+    height: 34px;
+    padding: 0 14px;
     border-radius: 3px;
     background: #111;
-    color: #f6ec1a;
-    font-family: "MentalLooperAnton", Impact, sans-serif !important;
-    font-size: 11px; letter-spacing: .1em;
+    color: #f3e813;
+    font-size: 15px; letter-spacing: .05em;
+    white-space: nowrap;
 }
 .ml-pedal{{{cns}}} .ml-key.on { background: #ff3d8b; color: #111; }
-.ml-pedal{{{cns}}} .ml-song,
-.ml-pedal{{{cns}}} .ml-onoff { top: 112px; left: 21px; width: 88px; height: 28px; }
-.ml-pedal{{{cns}}} .ml-song i {
-    display: inline-block;
-    width: 6px; height: 6px;
-    margin-right: 7px;
-    vertical-align: 1px;
-    border-radius: 50%;
-    background: currentColor;
-    opacity: .35;
-}
-.ml-pedal{{{cns}}} .ml-song.lit i { background: #ff3d8b; opacity: 1; }
+.ml-pedal{{{cns}}} .ml-key.ml-rec { background: #ff3d8b; color: #111; box-shadow: 0 0 0 2.5px #111 inset; }
+.ml-pedal{{{cns}}} .ml-gap { flex: 1; }
 
-.ml-pedal{{{cns}}} .ml-knob { top: 18px; left: 37px; width: 56px; height: 56px; margin: 0; border-radius: 50%; }
-.ml-pedal{{{cns}}} .ml-ticks { position: absolute; left: -12px; top: -12px; width: 80px; height: 80px; overflow: visible; pointer-events: none; }
-.ml-pedal{{{cns}}} .ml-ticks line { stroke: #111; stroke-width: 1.2; stroke-linecap: round; opacity: .6; }
-.ml-pedal{{{cns}}} .ml-kcap {
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    transform: rotate(calc(var(--v, 0) * 270deg - 135deg));
-    background: repeating-conic-gradient(#2c2c2e 0 6deg, #141415 6deg 12deg);
-    box-shadow: 0 3px 6px rgba(0, 0, 0, .3);
-    pointer-events: none;
+/* ============================ The two views share one grid cell (same height) ============================ */
+.ml-pedal{{{cns}}} .ml-views { display: grid; }
+.ml-pedal{{{cns}}} .ml-views > * { grid-area: 1 / 1; min-width: 0; }
+.ml-pedal{{{cns}}}[data-view="tracks"] .ml-v-song,
+.ml-pedal{{{cns}}}[data-view="song"] .ml-v-tracks { visibility: hidden; }
+
+/* ============================ TRACKS: parts bar ============================ */
+.ml-pedal{{{cns}}} .ml-parts {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 8px;
+    border: 2.5px solid #111;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, .35);
 }
-.ml-pedal{{{cns}}} .ml-kcap::before {
-    content: "";
-    position: absolute;
-    inset: 8px;
-    border-radius: 50%;
-    background: radial-gradient(circle at 42% 34%, #323234, #161617);
+.ml-pedal{{{cns}}} .ml-plabel {
+    margin-right: -2px;
+    font-size: 8px; font-weight: 800; letter-spacing: .22em;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
 }
-.ml-pedal{{{cns}}} .ml-kcap i {
-    position: absolute;
-    left: 50%; top: 4px;
-    width: 2.5px; height: 16px;
-    margin-left: -1.25px;
-    border-radius: 1px;
+.ml-pedal{{{cns}}} .ml-pt {
+    flex: none;
+    width: 46px; height: 34px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    border: 2.5px solid #111;
+    border-radius: 2px;
     background: #fff;
+    box-shadow: 3px 3px 0 #111;
+    font-size: 20px; line-height: 1;
 }
-.ml-pedal{{{cns}}} .mod-knob-image {
-    position: absolute;
-    inset: 0;
-    width: 56px; height: 56px;
-    border-radius: 50%;
-    background-image: url(/resources/knobs/clear.png{{{ns}}});
-    background-repeat: no-repeat;
-    background-size: auto 56px;
-    cursor: ns-resize;
-}
-.ml-pedal{{{cns}}} .ml-klab {
-    top: 80px; left: 0; right: 0;
-    text-align: center;
-    font-weight: 800; font-size: 8px; letter-spacing: .24em;
-    pointer-events: none;
-}
-.ml-pedal{{{cns}}} .ml-db {
-    display: block;
-    margin-top: 1px;
-    font-weight: 500; font-size: 9px; letter-spacing: .08em;
-    opacity: .8;
-    font-variant-numeric: tabular-nums;
-}
-
-/* ============================ Keys row, progress bar, song steps ============================ */
-.ml-pedal{{{cns}}} .ml-keys { left: 30px; right: 30px; top: 292px; height: 28px; display: flex; gap: 10px; }
-.ml-pedal{{{cns}}} .ml-keys .ml-key { height: 28px; flex: 1 1 auto; padding: 0 6px; white-space: nowrap; }
-
-/* The selected track's position, by the display's rule (fill = --p, a tick per loop); the first take shows its time. */
-.ml-pedal{{{cns}}} .ml-prog {
-    left: 30px; right: 30px; top: 330px; height: 12px;
+.ml-pedal{{{cns}}} .ml-pt.sel,
+.ml-pedal{{{cns}}} .ml-pt.queued { background: #ff3d8b; }
+.ml-pedal{{{cns}}} .ml-marks { display: flex; gap: 2px; margin-top: 2px; }
+.ml-pedal{{{cns}}} .ml-marks s { width: 5px; height: 3px; background: #111; opacity: .2; }
+.ml-pedal{{{cns}}} .ml-marks s.f { opacity: 1; }
+.ml-pedal{{{cns}}} .ml-marks s.c { opacity: .55; outline: 1px dashed #111; }
+.ml-pedal{{{cns}}} .ml-marks s.r { opacity: 1; background: #fff; }
+.ml-pedal{{{cns}}} .ml-new {
+    flex: none;
+    height: 34px;
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 10px;
+    border: 2.5px dashed #111;
     border-radius: 3px;
     background: #fff;
+    font-size: 10.5px; font-weight: 800; letter-spacing: .06em;
+    white-space: nowrap;
+}
+.ml-pedal{{{cns}}} .ml-new b { font-size: 15px; }
+.ml-pedal{{{cns}}} .ml-new.armed { border-style: solid; background: #ff3d8b; }
+.ml-pedal{{{cns}}} .ml-pstate {
+    flex: 1;
+    min-width: 0;
+    padding-left: 6px;
+    text-align: right;
+    white-space: nowrap; overflow: hidden;
+    font-weight: 700; font-size: 11px; letter-spacing: .08em;
+}
+.ml-pedal{{{cns}}} .ml-pstate em,
+.ml-pedal{{{cns}}} .ml-foot em { font-style: normal; color: #ff3d8b; -webkit-text-stroke: .3px #111; }
+.ml-pedal{{{cns}}} .ml-song {
+    flex: none;
+    height: 34px;
+    display: flex; align-items: center; gap: 7px;
+    padding: 0 12px;
+    border-radius: 3px;
+    background: #111;
+    color: #f3e813;
+    font-size: 14px;
+}
+.ml-pedal{{{cns}}} .ml-song::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #555; }
+.ml-pedal{{{cns}}} .ml-song.lit::before { background: #ff3d8b; box-shadow: 0 0 6px #ff3d8b; }
+
+/* ============================ TRACKS: lanes ============================ */
+.ml-pedal{{{cns}}} .ml-lanes { display: flex; flex-direction: column; gap: 9px; margin-top: 12px; }
+.ml-pedal{{{cns}}}.ml-off .ml-lanes { opacity: .5; }
+.ml-pedal{{{cns}}} .ml-lane {
+    display: grid; grid-template-columns: 70px 1fr 38px 92px; align-items: center; gap: 12px;
+    padding: 6px 8px;
+    border: 2.5px solid transparent;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.ml-pedal{{{cns}}} .ml-lane.sel { border-color: #111; background: rgba(255, 255, 255, .45); box-shadow: 4px 4px 0 #ff3d8b; }
+.ml-pedal{{{cns}}} .ml-tn { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.ml-pedal{{{cns}}} .ml-tn b {
+    width: 34px; height: 34px;
+    display: grid; place-items: center;
+    border: 2.5px solid #111;
+    border-radius: 50%;
+    background: #fff;
+    font-size: 18px;
+}
+.ml-pedal{{{cns}}} .ml-lane.sel .ml-tn b { background: #111; color: #fff; }
+.ml-pedal{{{cns}}} .ml-tn .ml-tstate { font-size: 11px; letter-spacing: .09em; }
+.ml-pedal{{{cns}}} .ml-lane.rec .ml-tstate,
+.ml-pedal{{{cns}}} .ml-lane.dub .ml-tstate { color: #ff3d8b; -webkit-text-stroke: .4px #111; }
+.ml-pedal{{{cns}}} .ml-stereo {
+    display: none;
+    padding: 0 4px;
+    border-radius: 2px;
+    background: #111;
+    color: #f3e813;
+    font-style: normal; font-size: 8px; font-weight: 800; letter-spacing: .12em;
+}
+.ml-pedal{{{cns}}} .ml-lane.stereo .ml-stereo { display: inline; }
+
+.ml-pedal{{{cns}}} .ml-wv {
+    position: relative;
+    height: 58px;
+    border: 2.5px solid #111;
+    border-radius: 2px;
+    background: #fff;
+    box-shadow: 3px 3px 0 #111;
     overflow: hidden;
 }
-.ml-pedal{{{cns}}} .ml-prog::after {
+.ml-pedal{{{cns}}} .ml-wv canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ml-pedal{{{cns}}} .ml-lane.rec .ml-wv,
+.ml-pedal{{{cns}}} .ml-lane.dub .ml-wv { background: #ffe1ec; box-shadow: 3px 3px 0 #ff3d8b; }
+.ml-pedal{{{cns}}} .ml-meta {
+    position: absolute;
+    right: 5px; bottom: 2px;
+    padding: 0 3px;
+    background: rgba(255, 255, 255, .85);
+    font-size: 9px; font-weight: 700; letter-spacing: .1em;
+}
+.ml-pedal{{{cns}}} .ml-meta:empty { display: none; }
+.ml-pedal{{{cns}}} .ml-empty {
+    position: absolute;
+    inset: 0;
+    display: none; place-items: center;
+    color: rgba(0, 0, 0, .25);
+    font-size: 13px; letter-spacing: .2em;
+    background: repeating-linear-gradient(-45deg, transparent 0 7px, rgba(0, 0, 0, .05) 7px 14px);
+}
+.ml-pedal{{{cns}}} .ml-lane.empty .ml-empty { display: grid; }
+.ml-pedal{{{cns}}} .ml-lane.empty .ml-meta { display: none; }
+.ml-pedal{{{cns}}} .ml-stamp {
+    display: none;
+    position: absolute;
+    left: 6px; top: 4px;
+    padding: 0 5px;
+    border: 1.5px solid #111;
+    background: #ff3d8b;
+    font-size: 11px; letter-spacing: .1em;
+    transform: rotate(-4deg);
+}
+.ml-pedal{{{cns}}} .ml-lane.rec .ml-stamp,
+.ml-pedal{{{cns}}} .ml-lane.dub .ml-stamp { display: block; }
+.ml-pedal{{{cns}}} .ml-lr { display: none; position: absolute; left: 4px; font-size: 8px; font-weight: 800; opacity: .55; }
+.ml-pedal{{{cns}}} .ml-lr-l { top: 3px; }
+.ml-pedal{{{cns}}} .ml-lr-r { bottom: 3px; }
+.ml-pedal{{{cns}}} .ml-lane.stereo .ml-lr { display: block; }
+.ml-pedal{{{cns}}} .ml-lane.off .ml-wv canvas { opacity: .28; filter: grayscale(1); }
+.ml-pedal{{{cns}}} .ml-lane.off .ml-wv::after {
+    content: "OFF";
+    position: absolute;
+    left: 50%; top: 50%;
+    padding: 0 10px;
+    background: #111;
+    color: #f3e813;
+    font-size: 22px;
+    transform: translate(-50%, -50%) rotate(-6deg);
+}
+
+.ml-pedal{{{cns}}} .ml-on { width: 38px; height: 38px; border-radius: 3px; background: #111; color: #f3e813; font-size: 14px; }
+.ml-pedal{{{cns}}} .ml-lane.off .ml-on { background: #fff; color: #111; box-shadow: 0 0 0 2.5px #111 inset; }
+.ml-pedal{{{cns}}} .ml-lane.empty .ml-on { opacity: .3; }
+
+/* VOL fills from the left (-60..+6 dB), PAN from the centre line; the script sets the fill's left/width. */
+.ml-pedal{{{cns}}} .ml-mix { display: flex; flex-direction: column; gap: 6px; }
+.ml-pedal{{{cns}}} .ml-vol,
+.ml-pedal{{{cns}}} .ml-pan {
+    position: relative;
+    height: 16px;
+    border: 2px solid #111;
+    background: #fff;
+    overflow: hidden;
+    cursor: ew-resize;
+    touch-action: none;
+}
+.ml-pedal{{{cns}}} .ml-fill { position: absolute; top: 0; bottom: 0; background: #ff3d8b; }
+.ml-pedal{{{cns}}} .ml-c { position: absolute; left: 50%; top: 0; bottom: 0; width: 1.5px; margin-left: -.75px; background: #111; }
+.ml-pedal{{{cns}}} .ml-mix span {
+    position: absolute;
+    inset: 0;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 0 4px;
+    font-size: 8.5px; font-weight: 800; letter-spacing: .06em;
+    pointer-events: none;
+}
+.ml-pedal{{{cns}}} .ml-mix i { font-style: normal; opacity: .6; }
+.ml-pedal{{{cns}}} .ml-mix b { font-weight: 800; }
+
+/* ============================ SONG: the 4 x 4 grid and the step editor ============================ */
+.ml-pedal{{{cns}}} .ml-v-song { display: flex; flex-direction: column; }
+.ml-pedal{{{cns}}} .ml-arr { flex: 1; display: grid; grid-template-columns: 1fr 190px; gap: 16px; margin-top: 12px; }
+.ml-pedal{{{cns}}} .ml-grid { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 1fr; gap: 10px; }
+.ml-pedal{{{cns}}} .ml-cell {
+    position: relative;
+    min-height: 68px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 10px;
+    border: 2.5px solid #111;
+    border-radius: 2px;
+    background: #fff;
+    box-shadow: 3px 3px 0 #111;
+    cursor: pointer;
+}
+.ml-pedal{{{cns}}} .ml-cell .ml-n { position: absolute; left: 5px; top: 2px; font-size: 8px; font-weight: 700; letter-spacing: .1em; }
+.ml-pedal{{{cns}}} .ml-cell .ml-L { width: 34px; margin-top: 4px; text-align: center; font-size: 34px; line-height: 1; }
+.ml-pedal{{{cns}}} .ml-cell .ml-r { font-weight: 800; font-size: 15px; }
+.ml-pedal{{{cns}}} .ml-cell.end .ml-r { font-size: 14px; }
+.ml-pedal{{{cns}}} .ml-cell .ml-pips { position: absolute; left: 8px; right: 8px; bottom: 5px; display: flex; gap: 3px; }
+.ml-pedal{{{cns}}} .ml-cell .ml-pips s { flex: 1; height: 4px; background: rgba(0, 0, 0, .15); }
+.ml-pedal{{{cns}}} .ml-cell .ml-pips s.done { background: #111; }
+.ml-pedal{{{cns}}} .ml-cell .ml-pips s.cur { position: relative; overflow: hidden; }
+.ml-pedal{{{cns}}} .ml-cell .ml-pips s.cur::after {
     content: "";
     position: absolute;
     inset: 0;
-    border-radius: inherit;
-    box-shadow: inset 0 0 0 2px #111;
+    background: #111;
+    transform-origin: 0 0;
+    transform: scaleX(var(--f, 0));
 }
-.ml-pedal{{{cns}}} .ml-prog-fill {
-    position: absolute;
-    left: 0; right: 0; top: 0; bottom: 0;
-    background: #ff3d8b;
-    transform: scaleX(var(--p, 0));
-    transform-origin: 0 50%;
-}
-.ml-pedal{{{cns}}} .ml-prog-ticks i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #111; }
-.ml-pedal{{{cns}}} .ml-prog-time {
-    display: none;
-    position: absolute;
-    left: 7px; top: 0;
-    font-weight: 700; font-size: 9px; line-height: 12px; letter-spacing: .06em;
-    font-variant-numeric: tabular-nums;
-}
-.ml-pedal{{{cns}}} .ml-prog.ml-first .ml-prog-fill,
-.ml-pedal{{{cns}}} .ml-prog.ml-first .ml-prog-ticks { display: none; }
-.ml-pedal{{{cns}}} .ml-prog.ml-first .ml-prog-time { display: block; }
+.ml-pedal{{{cns}}} .ml-cell.now { background: #ff3d8b; }
+.ml-pedal{{{cns}}} .ml-cell.edit { outline: 3px dashed #111; outline-offset: 4px; }
+.ml-pedal{{{cns}}} .ml-cell.end { background: #111; color: #f3e813; }
+.ml-pedal{{{cns}}} .ml-cell.end .ml-L { font-size: 26px; }
+.ml-pedal{{{cns}}} .ml-cell.dead { opacity: .3; box-shadow: none; border-style: dashed; background: transparent; color: #111; }
+.ml-pedal{{{cns}}} .ml-cell .ml-mini { display: flex; gap: 2px; margin-left: auto; align-self: flex-start; margin-top: 8px; }
+.ml-pedal{{{cns}}} .ml-cell .ml-mini s { width: 5px; height: 12px; background: #111; opacity: .15; }
+.ml-pedal{{{cns}}} .ml-cell .ml-mini s.f { opacity: 1; }
 
-.ml-pedal{{{cns}}} .ml-strip { left: 30px; right: 30px; top: 352px; height: 52px; }
-.ml-pedal{{{cns}}} .ml-rule { left: 0; right: 0; top: 0; height: 1px; background: #111; opacity: .14; }
-.ml-pedal{{{cns}}} .ml-scap { left: 0; top: 9px; font-weight: 800; font-size: 7.5px; letter-spacing: .3em; color: #4a4300; }
-.ml-pedal{{{cns}}} .ml-hint { right: 0; top: 9px; font-weight: 800; font-size: 7px; letter-spacing: .16em; color: #4a4300; }
-.ml-pedal{{{cns}}} .ml-steps { left: 0; right: 0; top: 22px; display: flex; gap: 4px; }
-.ml-pedal{{{cns}}} .ml-step {
-    flex: 1 1 0;
-    min-width: 0;
-    height: 30px;
-    border-radius: 3px;
-    background: #fff;
-    color: #111;
-    box-shadow: inset 0 0 0 2px #111;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    line-height: 1;
-    touch-action: none;
+.ml-pedal{{{cns}}} .ml-panel {
+    display: flex; flex-direction: column; gap: 9px;
+    padding: 10px 12px;
+    border: 2.5px solid #111;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, .45);
 }
-.ml-pedal{{{cns}}} .ml-step b { font-family: "MentalLooperAnton", Impact, sans-serif !important; font-weight: 400; font-size: 13px; }
-.ml-pedal{{{cns}}} .ml-step small { font-weight: 600; font-size: 7.5px; letter-spacing: .04em; opacity: .7; margin-top: 3px; }
-.ml-pedal{{{cns}}} .ml-step:nth-child(4n):not(:last-child) { margin-right: 5px; }
-.ml-pedal{{{cns}}} .ml-step.end { background: transparent; }
-.ml-pedal{{{cns}}} .ml-step.dead { opacity: .3; }
-.ml-pedal{{{cns}}} .ml-step.now { background: #ff3d8b; }
+.ml-pedal{{{cns}}} .ml-panel h4 { margin: 0; font-size: 20px; letter-spacing: .05em; }
+.ml-pedal{{{cns}}} .ml-cap { margin-bottom: 4px; font-size: 8px; font-weight: 700; letter-spacing: .22em; }
+.ml-pedal{{{cns}}} .ml-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.ml-pedal{{{cns}}} .ml-seg button { height: 30px; border: 2px solid #111; background: #fff; font-size: 15px; }
+.ml-pedal{{{cns}}} .ml-seg button[data-part="4"],
+.ml-pedal{{{cns}}} .ml-seg button[data-part="5"] { font-size: 12px; }
+.ml-pedal{{{cns}}} .ml-seg button.sel { background: #ff3d8b; }
+.ml-pedal{{{cns}}} .ml-rep { display: flex; align-items: center; gap: 8px; }
+.ml-pedal{{{cns}}} .ml-rep button { width: 34px; height: 30px; border-radius: 3px; background: #111; color: #f3e813; font-size: 18px; }
+.ml-pedal{{{cns}}} .ml-rep b { flex: 1; text-align: center; font-size: 22px; }
+.ml-pedal{{{cns}}} .ml-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.ml-pedal{{{cns}}} .ml-row2 button { height: 28px; border-radius: 3px; background: #111; color: #f3e813; font-size: 12px; letter-spacing: .05em; }
+.ml-pedal{{{cns}}} .ml-row2 button:disabled { opacity: .3; cursor: default; }
+.ml-pedal{{{cns}}} .ml-songsw { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
+.ml-pedal{{{cns}}} .ml-songsw button {
+    position: relative;
+    width: 54px; height: 26px;
+    border: 2.5px solid #111;
+    border-radius: 13px;
+    background: #fff;
+}
+.ml-pedal{{{cns}}} .ml-songsw button::after {
+    content: "";
+    position: absolute;
+    top: 2px; left: 2px;
+    width: 17px; height: 17px;
+    border-radius: 50%;
+    background: #111;
+    transition: transform .15s;
+}
+.ml-pedal{{{cns}}} .ml-songsw button.on { background: #ff3d8b; }
+.ml-pedal{{{cns}}} .ml-songsw button.on::after { transform: translateX(28px); }
+.ml-pedal{{{cns}}} .ml-foot { display: flex; gap: 18px; margin-top: 10px; font-size: 10px; font-weight: 700; letter-spacing: .12em; }
+
+@media (prefers-reduced-motion: reduce) {
+    .ml-pedal{{{cns}}} .ml-hd,
+    .ml-pedal{{{cns}}} .ml-mouth,
+    .ml-pedal{{{cns}}} .ml-rec,
+    .ml-pedal{{{cns}}} .ml-key,
+    .ml-pedal{{{cns}}} .ml-pt,
+    .ml-pedal{{{cns}}} .ml-new,
+    .ml-pedal{{{cns}}} .ml-stamp { animation: none !important; }
+    .ml-pedal{{{cns}}} .ml-brow,
+    .ml-pedal{{{cns}}} .ml-songsw button::after { transition: none; }
+}
 
 /* ============================ Audio jacks ============================
-   Mono in, two outs (the loops, the click); each jack 56 px tall with 13 px between: centred on the 420 px box.
+   Mono in, two outs (the loops, the click); each jack 56 px tall with 13 px between: centred on the 551 px box.
    mod-ui anchors cables to the jacks' rendered position, so cables follow (as on Boreas). */
-.ml-pedal{{{cns}}} .mod-pedal-input  { top: 182px; z-index: 1; }
-.ml-pedal{{{cns}}} .mod-pedal-output { top: 148px; z-index: 1; }
+.ml-pedal{{{cns}}} .mod-pedal-input  { top: 248px; z-index: 1; }
+.ml-pedal{{{cns}}} .mod-pedal-output { top: 213px; z-index: 1; }

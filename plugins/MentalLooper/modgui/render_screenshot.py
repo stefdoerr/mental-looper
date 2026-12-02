@@ -23,7 +23,7 @@ SCRIPT = os.path.join(HERE, "script-mental-looper.js")
 OUT    = os.path.join(HERE, "screenshot-mental-looper.png")
 THUMB  = os.path.join(HERE, "thumbnail-mental-looper.png")
 
-WIDTH, HEIGHT = 520, 420
+WIDTH, HEIGHT = 760, 551
 SCALE = 2          # 2x: crisper on HiDPI screens and in the printed manual
 
 SUBSTITUTIONS = {
