@@ -1,9 +1,6 @@
 @prefix ahw: <https://github.com/sejerpz/alabs-hmi-widgets#> .
 @prefix hmi: <http://moddevices.com/ns/hmi#> .
 @prefix lv2: <http://lv2plug.in/ns/lv2core#> .
-@prefix patch: <http://lv2plug.in/ns/ext/patch#> .
-@prefix atom: <http://lv2plug.in/ns/ext/atom#> .
-@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
 # Appended to the generated <plugin>.ttl by the Makefile's `ttl` target.
 # mod-host only asks for PluginNotification when lv2:extensionData declares it,
@@ -25,7 +22,6 @@
                  ahw:minWidth 96 ; ahw:minHeight 16 ; ahw:naturalWidth 128 ; ahw:naturalHeight 37 ;
                  ahw:pixelFormat ahw:Mono1 ] .
 
-# The face's waveform frame (MentalLooperPlugin::writeFaceEvents): a patch:Set on lv2_events_out that mod-ui hands to
-# the face script as {type: 'change', uri: '<uri>#face', value: [ints]}.
-<@PLUGIN_URI@> patch:readable <@PLUGIN_URI@#face> .
-<@PLUGIN_URI@#face> a lv2:Parameter ; rdfs:label "Face" ; rdfs:range atom:Vector .
+# The face's waveform frame (MentalLooperPlugin::writeFaceEvents), a patch:Set of <uri>#face on lv2_events_out, is
+# not declared: mod-ui hands it to the face as an undeclared (readable) value, and a declared Vector parameter breaks
+# its pedalboard save (it is missing from paramsprops).

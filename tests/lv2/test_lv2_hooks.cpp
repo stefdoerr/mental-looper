@@ -409,14 +409,16 @@ static void addressedRecGetsLabel(const LV2_Descriptor* d, const std::string& tt
     d->cleanup(h);
 }
 
-// The events-out port: declared with patch messages and room for mod-host's patch ring; the #face parameter readable.
+// The events-out port: declared with patch messages and room for mod-host's patch ring. #face is not declared: mod-ui
+// leaves a Vector parameter out of its paramsprops and its pedalboard save then fails on it (KeyError); mod-host
+// forwards the patch:Set and mod-ui hands it to the face as a readable value without it.
 static void eventsOutPortDeclared(const std::string& ttlPath)
 {
     std::ifstream t(ttlPath); const std::string ttl((std::istreambuf_iterator<char>(t)), std::istreambuf_iterator<char>());
     CHECK(ttl.find("lv2:symbol \"lv2_events_out\"") != std::string::npos);
     CHECK(ttl.find("patch#Message") != std::string::npos);
     CHECK(ttl.find("rsz:minimumSize 131072") != std::string::npos);
-    CHECK(ttl.find("patch:readable") != std::string::npos && ttl.find("#face>") != std::string::npos);
+    CHECK(ttl.find("patch:readable") == std::string::npos && ttl.find("#face>") == std::string::npos);
     CHECK(ttl.find("@PLUGIN_URI@") == std::string::npos);   // every placeholder of hmi.ttl.in filled in
 }
 
