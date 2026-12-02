@@ -1012,6 +1012,12 @@ static void cDoubleTapWhileStoppedStartsEverything() {
     CHECK(eng().transport() == ouro::Transport::Running && eng().isOn(0) && eng().isOn(1));
     CHECK(eng().position() < 128 * 80);                                 // restarted from the top at the second press
 }
+static void cDoubleTapWhileStoppedTurnsOnEveryTrack() {               // "start all": not the On before the tap
+    twoTracksStopped(); set(kParamOn1, 0); runN(1); set(kParamTrack, 2); runN(1);
+    tapC(); runN(100); cDown(); cUp(); runN(60);
+    CHECK(eng().transport() == ouro::Transport::Running && eng().isOn(0) && eng().isOn(1) && hasReq(kParamOn1, 1.0f));
+    CHECK(eng().isOn(2) && eng().isOn(3));                              // empty tracks keep their setting
+}
 static void cHoldWhileStoppedClearsTheTrackThenEverything() {            // Ruling R3: Clear All leaves the fresh engine
     twoTracksStopped(); set(kParamTrack, 2); runN(1);
     cDown(); runN(188); CHECK(eng().state(1) == ouro::TrackState::Empty && eng().state(0) != ouro::TrackState::Empty && stopped());
@@ -1424,6 +1430,7 @@ int main()
     cDuringAnOverdubClosesItAndMutes(); cTapDuringATakeOnAnOffTrackTurnsItOn(); cCancelsOnlyTheSelectedTracksArm(); cDuringTheFirstRecording(); cTapPendingDoesNotWipeALoopBClosed();
     cGestureKeepsTheTrackItWasPressedOn(); cGestureDroppedOnPartChange();
     cTapWhileStoppedStartsTheSelectedTrackAlone(); cSoloStartLeavesEmptyTracksOn(); cDoubleTapWhileStoppedStartsEverything();
+    cDoubleTapWhileStoppedTurnsOnEveryTrack();
     cHoldWhileStoppedClearsTheTrackThenEverything(); cTapWhileStoppedOnAnEmptyTrackDoesNothing();
     cSyncWaitPutsTracksBackWhenCancelled(); cTapKeepsARestartQueuedWhileHeld();
     cAfterTheSongEndsActsInStepOnesPart();

@@ -778,8 +778,9 @@ protected:
         // at Hold Time. On an empty track a tap does nothing. A second press within the window after a tap puts back
         // the On the tap turned (as it was before the tap), then stops (a first recording is kept).
         // While stopped the press does nothing. A tap starts playback from the top with only the track on (the other
-        // tracks that hold audio go off; on an empty track, nothing); a second press within the window puts them back
-        // and starts everything from the top (a restart still waiting for its line is left waiting). Hold Time clears
+        // tracks that hold audio go off; on an empty track, nothing); a second press within the window turns every
+        // track that holds audio on and starts everything from the top (a restart still waiting for its line is left
+        // waiting). Hold Time clears
         // the track and sets it on, twice Hold Time clears everything; the release starts nothing. A tap's restart
         // cancelled before playback starts (B, a C press, Stop/Play, MOD's stop) puts them back too. A hold begun
         // while stopped keeps that meaning if B starts playback mid-hold (two switches at once; accepted).
@@ -816,7 +817,13 @@ protected:
                 if (fTapPending)                         // a double-tap: a second press is never a first press
                 {
                     fTapPending = fCRestart = false; fDone = true;
-                    putBack();
+                    if (!fCStopped) putBack();
+                    else                                 // "start all": every track that holds audio, on
+                    {
+                        fCFlipped = 0;
+                        for (int u = 0; u < 4; ++u)
+                            if (fEngine.state(u) != ouro::TrackState::Empty && !fEngine.isOn(u)) turn(u, true);
+                    }
                     if (!fCStopped) { if (!stoppedNow) stopNow(); }   // stopping already: at once; parked: nothing more
                     else if (!fEngine.userWaiting())     // the tap's restart still waiting: everything starts on the line
                     {
