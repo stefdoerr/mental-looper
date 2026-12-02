@@ -9,12 +9,12 @@
 namespace ouro {
 
 constexpr uint32_t kFaceFrameVersion = 1, kFaceBarsPerLoop = 64, kFaceMaxBars = 512, kFaceFirstTakeBarsPerSec = 10;
-constexpr uint32_t kFaceFrameCap = 4 + kTracks * (6 + 2 * kFaceMaxBars);
+constexpr uint32_t kFaceFrameCap = 4 + kTracks * (6 + 2 * kFaceMaxBars) + 1;
 
 // Writes at most kFaceFrameCap ints, returns the count. Layout:
 //   [version, part, mask (bit p*4 + t: part p's track t holds audio), loop ms (0 before the first loop)], then per track
 //   [state (0 empty, 1 recording, 2 playing, 3 overdubbing), stereo, layers, loops, bpl, n], n left bars, then n right
-//   bars if stereo (0..255).
+//   bars if stereo (0..255); last, the song's pass (Looper::songPass: passes of the playing step done).
 // bpl: bars per loop (> 0); < 0: -bpl loops per bar (a track of more than kFaceMaxBars loops); 0: the first take, its
 // n bars spread over its length so far. Playing or overdubbing the bars span the whole track (loops); recording onto
 // the loop they span the take so far (up to its playhead) within ceil(take / L) loops.
@@ -77,6 +77,7 @@ inline uint32_t faceFrame(const Looper& e, int32_t* out)
             for (uint32_t k = 0; k < n; ++k) out[w++] = bars[k];
         }
     }
+    out[w++] = int32_t(e.songPass());
     return w;
 }
 

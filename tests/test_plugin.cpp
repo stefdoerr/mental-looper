@@ -1265,6 +1265,27 @@ static void frameRepeatsEverySecond() {
     CHECK(gSent >= 2 && gSent <= 4);
     fresh(); runN(1); CHECK(plug().writeFaceEvents(gEvents, sizeof gEvents) == 0);   // no URID map: nothing
 }
+// A song pass ends: a frame follows within 0.1 s (the face's repeat bars), not with the next once-a-second one.
+static void frameFollowsTheSongPass() {
+    freshLv2(); pressB(); runN(187); pressB(); runN(160);             // a 0.5 s loop
+    set(kParamStep1Part + 1, 4); set(kParamSong, 1); runFace(400);
+    uint32_t pass = eng().songPass(), since = 0;
+    for (int i = 0; i < 3000; ++i) {
+        runN(1);
+        const bool sent = plug().writeFaceEvents(gEvents, sizeof gEvents) > 0;
+        if (eng().songPass() != pass) {
+            pass = eng().songPass();
+            if (since >= 38 && since < 300) {                         // no once-a-second frame due in the next 38
+                bool soon = sent;
+                for (int k = 0; k < 38 && !soon; ++k) { runN(1); soon = plug().writeFaceEvents(gEvents, sizeof gEvents) > 0; }
+                CHECK(soon);
+                return;
+            }
+        }
+        since = sent ? 0 : since + 1;
+    }
+    CHECK(!"no pass change in a quiet stretch");
+}
 static void frameAtMostTenTimesASecond() {
     freshLv2(); runFace(10); pressB();
     gSent = 0; runFace(375);                                         // 1 s of the first take
@@ -1464,6 +1485,7 @@ int main()
     faceLooperFollowsTheEngine(); faceShowsAnAutoRecArm(); faceShowsASyncHeldPress(); faceFirstTakeWinsOverAWaitingClose();
     faceIgnoresARestartWaitingForItsLine(); faceProgressMovesAtMost30TimesASecond(); faceSongStep();
     newPartPortStartsANewPart(); posOutputsFollowTracks(); frameRepeatsEverySecond(); frameAtMostTenTimesASecond();
+    frameFollowsTheSongPass();
     gPlugin.reset();
     ouro::pieces::removeTree(dir);
     REPORT();

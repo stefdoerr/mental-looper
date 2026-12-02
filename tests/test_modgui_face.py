@@ -214,14 +214,14 @@ def track(state=2, stereo=0, layers=1, loops=1, bpl=64, n=64, level=100):
     return dict(state=state, stereo=stereo, layers=layers, loops=loops, bpl=bpl, L=[level] * n, R=[level // 2] * n)
 
 
-def frame(part=0, mask=1, loop_ms=2000, tracks=()):
-    """The plugin's #face vector (hmi/FaceFrame.hpp): header, then per track its six fields and bars."""
+def frame(part=0, mask=1, loop_ms=2000, tracks=(), song_pass=0):
+    """The plugin's #face vector (hmi/FaceFrame.hpp): header, per track its six fields and bars, the song's pass."""
     v = [1, part, mask, loop_ms]
     for tr in list(tracks) + [EMPTY] * (4 - len(tracks)):
         v += [tr["state"], tr["stereo"], tr["layers"], tr["loops"], tr["bpl"], len(tr["L"])] + tr["L"]
         if tr["stereo"]:
             v += tr["R"]
-    return v
+    return v + [song_pass]
 
 
 def send_frame(t, v):
@@ -534,6 +534,130 @@ def test_canvas_follows_device_pixels():
     playing(t, track(), .5)
     w, cw = t.evaluate("() => { const c = document.querySelector('.ml-lane canvas'); return [c.width, c.clientWidth]; }")
     assert w == cw, (w, cw)                                    # dpr 1 here: one backing pixel per CSS pixel
+
+
+# ------------------------------------------------------------------------------------------------ the song view (Task 7)
+def song_view(t):
+    click(t, '.ml-tabs button[data-view="song"]')
+    assert t.evaluate("() => document.querySelector('.ml-pedal').dataset.view") == "song"
+
+
+def song_ports(*steps):
+    """Start ports for steps given as (part, repeats); the rest Loop."""
+    over = {}
+    for j in range(16):
+        p, r = steps[j] if j < len(steps) else (4, 1)
+        over["step%d_part" % (j + 1)], over["step%d_repeats" % (j + 1)] = p, r
+    return over
+
+
+def steps_after(t, start):
+    """The 16 steps once every write is applied to the start values."""
+    s = dict(start)
+    for sym, v, _ in writes(t):
+        s[sym] = v
+    return [(s["step%d_part" % j], s["step%d_repeats" % j]) for j in range(1, 17)]
+
+
+def cell(n, sel=""):
+    return '.ml-cell[data-step="%d"]%s' % (n, (" " + sel) if sel else "")
+
+
+def test_tabs_keep_height():
+    t = face()
+    h = t.evaluate("() => document.querySelector('.ml-pedal').getBoundingClientRect().height")
+    song_view(t)
+    assert has(t, '.ml-tabs button[data-view="song"]', "sel") and not has(t, '.ml-tabs button[data-view="tracks"]', "sel")
+    assert t.evaluate("() => document.querySelector('.ml-pedal').getBoundingClientRect().height") == h
+    assert t.evaluate("() => getComputedStyle(document.querySelector('.ml-v-tracks')).visibility") == "hidden"
+    click(t, '.ml-tabs button[data-view="tracks"]')
+    assert t.evaluate("() => getComputedStyle(document.querySelector('.ml-v-song')).visibility") == "hidden"
+
+
+def test_step_part_and_repeats():
+    t = face()
+    song_view(t)
+    click(t, cell(2))
+    assert has(t, cell(2), "edit") and not has(t, cell(1), "edit") and text(t, ".ml-ed-title") == "STEP 2"
+    click(t, '.ml-seg button[data-part="2"]')
+    click(t, ".ml-rep-plus")
+    click(t, ".ml-rep-plus")
+    assert [(s, v) for s, v, _ in writes(t)] == [("step2_part", 2), ("step2_repeats", 2), ("step2_repeats", 3)], writes(t)
+    assert text(t, ".ml-rep-val") == "×3" and text(t, cell(2, ".ml-L")) == "C"
+    t.evaluate("() => writes.length = 0")
+    click(t, '.ml-seg button[data-part="4"]')              # Loop: no repeats
+    click(t, ".ml-rep-minus")
+    assert [(s, v) for s, v, _ in writes(t)] == [("step2_part", 4)], writes(t)
+    assert text(t, ".ml-rep-val") == "—"
+
+
+def test_insert_shifts_steps():
+    start = song_ports((0, 4), (1, 2))
+    t = face(**start)
+    song_view(t)
+    click(t, cell(2))
+    click(t, ".ml-ins")
+    after = steps_after(t, dict(DEFAULTS, **start))
+    assert after[:4] == [(0, 4), (1, 1), (1, 2), (4, 1)], after
+    assert text(t, cell(3, ".ml-L")) == "B" and text(t, cell(3, ".ml-r")) == "×2"
+
+
+def test_delete_fills_with_loop():
+    start = song_ports((0, 1), (1, 1))
+    t = face(**start)
+    song_view(t)
+    click(t, ".ml-del")                                     # the edited step is step 1
+    after = steps_after(t, dict(DEFAULTS, **start))
+    assert after[:2] == [(1, 1), (4, 1)] and after[15][0] == 4, after
+
+
+def test_insert_locked_before_playing_step():
+    t = face(**dict(song_ports((0, 1), (1, 1), (2, 1), (3, 1)), song=1))
+    chg(t, "song_step", 3)
+    chg(t, "looper", 2)
+    song_view(t)
+    for n, locked in ((2, True), (3, True), (4, False)):
+        click(t, cell(n))
+        assert t.evaluate("() => [document.querySelector('.ml-ins').disabled, document.querySelector('.ml-del').disabled]") \
+            == [locked, locked], n
+    chg(t, "looper", 1)                                     # stopped: everything works
+    click(t, cell(2))
+    assert not t.evaluate("() => document.querySelector('.ml-ins').disabled")
+
+
+def test_repeat_bars_fill():
+    t = face(**dict(song_ports((0, 4), (1, 2)), song=1))
+    chg(t, "song_step", 1)
+    chg(t, "looper", 2)
+    send_frame(t, frame(mask=1, tracks=[track()], song_pass=2))
+    chg(t, "pos_1", .25)
+    pips = t.evaluate("() => [...document.querySelectorAll('.ml-cell[data-step=\"1\"] .ml-pips s')].map(s => s.className)")
+    assert pips == ["done", "done", "cur", ""], pips
+    assert has(t, cell(1), "now") and not has(t, cell(2), "now")
+    f = t.evaluate("() => document.querySelector('.ml-cell[data-step=\"1\"] .ml-pips s.cur').style.getPropertyValue('--f')")
+    assert abs(float(f) - .25) < 1e-3, f
+    marks = t.evaluate("() => [...document.querySelectorAll('.ml-cell[data-step=\"1\"] .ml-mini s')].map(s => s.className)")
+    assert marks == ["f", "", "", ""], marks
+
+
+def test_footer_text():
+    t = face(**song_ports((0, 4), (1, 2)))
+    send_frame(t, frame(mask=1 | 1 << 4, loop_ms=2000, tracks=[track(loops=2, n=128)]))
+    assert text(t, ".ml-foot") == "SONG MODE OFF · PARTS SWITCH BY HAND SONG: 6 PASSES ≈ 20 S · THEN LOOPS", text(t, ".ml-foot")
+    chg(t, "song", 1)
+    chg(t, "song_step", 1)
+    send_frame(t, frame(mask=1 | 1 << 4, loop_ms=2000, tracks=[track(loops=2, n=128)], song_pass=1))
+    assert text(t, ".ml-foot").startswith("PLAYING STEP 1 · PART A · PASS 2 OF 4 "), text(t, ".ml-foot")
+    chg(t, "step3_part", 5)                                 # Stop after B
+    assert text(t, ".ml-foot").endswith("THEN STOPS"), text(t, ".ml-foot")
+
+
+def test_song_switch_writes_song():
+    t = face()
+    song_view(t)
+    click(t, ".ml-songsw button")
+    assert [(s, v) for s, v, _ in writes(t)] == [("song", 1)] and has(t, ".ml-songsw button", "on")
+    assert has(t, ".ml-song", "lit")
 
 
 if __name__ == "__main__":

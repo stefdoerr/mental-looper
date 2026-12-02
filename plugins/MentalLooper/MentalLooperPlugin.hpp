@@ -151,7 +151,7 @@ public:
     {
         if (fUridFace == 0 || fLent) return 0;
         const double sr = getSampleRate();
-        bool changing = fEngine.changes() != fFaceChanges || fEngine.part() != fFacePart;
+        bool changing = fEngine.changes() != fFaceChanges || fEngine.part() != fFacePart || fEngine.songPass() != fFacePass;
         for (int t = 0; t < ouro::kTracks && !changing; ++t)
         {
             const ouro::TrackState st = fEngine.state(t);
@@ -170,6 +170,7 @@ public:
         fFaceSince = 0;
         fFaceChanges = fEngine.changes();
         fFacePart = fEngine.part();
+        fFacePass = fEngine.songPass();
         return fForge.offset;
     }
     int selectedTrack() const { return fSel; }   // 0-3
@@ -1346,6 +1347,7 @@ private:
     uint32_t fFaceSince = UINT32_MAX;       // samples since the last frame
     uint32_t fFaceChanges = 0;
     int fFacePart = -1;
+    uint32_t fFacePass = 0;
     bool fBlinkOn = false;
 
     DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MentalLooperPlugin)

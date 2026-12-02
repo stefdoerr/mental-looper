@@ -9,14 +9,15 @@
  *     value}): which parts and tracks hold audio, each track's state and bars;
  *   - writes ports through funcs.set_port_value: the keys (1 while held, at least 90 ms: MOD reads control ports once
  *     per audio block, so a shorter 1 can be missed), REC/DUB and + NEW (fixed 90 ms presses: a hold on B undoes, a
- *     click here must not), a lane click (track), ON (on_n), the VOL / PAN strips (volume_n / pan_n), parts and Song.
+ *     click here must not), a lane click (track), ON (on_n), the VOL / PAN strips (volume_n / pan_n), parts and Song,
+ *     and the song arranger's edits (the hidden stepN_part / stepN_repeats ports; the edited step is the face's own).
  * mod-ui sends no change event for a value this script writes, so each write is applied here too.
  * Native DOM only (event.icon[0]), with the state kept on the root: tests/test_modgui_face.py drives this script.
  */
 function (event, funcs) {
     var MIN_HOLD = 90;  // ms
     var KEYS = ['stop_play', 'undo', 'redo', 'clear_track', 'clear_all'];
-    var PN = 'ABCD', WORD = ['EMPTY', 'RECORDING', 'PLAYING', 'OVERDUB'], LOOP = 4;
+    var PN = 'ABCD', WORD = ['EMPTY', 'RECORDING', 'PLAYING', 'OVERDUB'], LOOP = 4, STOP = 5;
 
     var host = event.icon && event.icon[0];
     if (!host) return;
@@ -31,13 +32,14 @@ function (event, funcs) {
         var st = root._ml = { funcs: funcs, port: {}, held: {}, steps: [], looper: 0, progress: 0, loops: 1, songStep: 0,
                               takeSecs: 0, part: 0, queued: -1, armed: -1, sel: 1, on: [1, 1, 1, 1], vol: [0, 0, 0, 0],
                               pan: [0, 0, 0, 0], pos: [0, 0, 0, 0], frame: null, dubFrom: [null, null, null, null],
-                              view: 'tracks', edit: 0 };
+                              view: 'tracks', edit: 0, pass: 0, partLoops: [1, 1, 1, 1] };
         for (var i = 0; i < 16; i++) st.steps.push([i ? LOOP : 0, 1]);
         wire(st);
         if (q('.mod-light.off')) root.classList.add('ml-off');
         (event.ports || []).forEach(function (p) { apply(st, p.symbol, p.value); });
         parts(st);
         for (var t = 0; t < 4; t++) drawLane(st, t);
+        drawSong(st);
         return;
     }
     if (event.type !== 'change' || !root._ml) return;
@@ -52,7 +54,7 @@ function (event, funcs) {
         else if (sym === 'progress') { st.progress = v; eyes(st); }
         else if (sym === 'progress_loops') { st.loops = Math.max(1, Math.round(v)); eyes(st); }
         else if (sym === 'take_secs') { st.takeSecs = Math.max(0, v); readout(st); }
-        else if (sym === 'song_step') st.songStep = Math.round(v);
+        else if (sym === 'song_step') { st.songStep = Math.round(v); drawSong(st); }
         else if (sym === 'track') {
             st.sel = clamp(Math.round(v), 1, 4);
             qa('.ml-lane').forEach(function (l) { l.classList.toggle('sel', +l.getAttribute('data-track') === st.sel); });
@@ -66,17 +68,17 @@ function (event, funcs) {
         else if ((m = /^pos_([1-4])$/.exec(sym))) {
             st.pos[m[1] - 1] = Math.max(0, v);
             drawLane(st, m[1] - 1);
-            if (+m[1] === st.sel) readout(st);
+            if (+m[1] === st.sel) { readout(st); pip(st); }
         }
         else if (sym === 'part') { st.part = clamp(Math.round(v), 0, 3); parts(st); }
-        else if (sym === 'song') { st.port.song = v > 0.5; q('.ml-song').classList.toggle('lit', st.port.song); }
+        else if (sym === 'song') { st.port.song = v > 0.5; q('.ml-song').classList.toggle('lit', st.port.song); drawSong(st); }
         else if (sym === 'rec') { st.port.rec = v > 0.5; root.classList.toggle('ml-rec-on', st.port.rec); }
         else if (sym === 'new_part') st.port.new_part = v > 0.5;
         else if (sym === 'stop_clear') { st.port.stop_clear = v > 0.5; paintKey(st, 'stop_play'); }
         else if (KEYS.indexOf(sym) >= 0) { st.port[sym] = v > 0.5; paintKey(st, sym); }
         else if ((m = /^step(\d+)_(part|repeats)$/.exec(sym))) {
             var j = +m[1] - 1;
-            if (j >= 0 && j < 16) st.steps[j][m[2] === 'part' ? 0 : 1] = Math.round(v);
+            if (j >= 0 && j < 16) { st.steps[j][m[2] === 'part' ? 0 : 1] = Math.round(v); drawSong(st); }
         }
     }
 
@@ -93,6 +95,7 @@ function (event, funcs) {
         eyes(st);
         readout(st);
         parts(st);
+        drawSong(st);
     }
 
     // One turn per loop while the loop runs (playing, writing, waiting, stopping); otherwise the eyes keep their angle:
@@ -152,6 +155,7 @@ function (event, funcs) {
             if (h[1]) i += n;
             f.tracks.push({ state: h[0], stereo: !!h[1], layers: h[2], loops: h[3], bpl: h[4], L: L, R: R });
         }
+        f.pass = v[i] || 0;                              // the song's pass: passes of the playing step done
         return f;
     }
 
@@ -165,9 +169,14 @@ function (event, funcs) {
             else if (!st.dubFrom[k] && a && a.state !== 3 && a.L.length) st.dubFrom[k] = a;
         }
         st.frame = f;
+        var loops = 1;                                   // the part's pass, in loops: its longest track
+        f.tracks.forEach(function (tr) { if (tr.state) loops = Math.max(loops, tr.loops); });
+        st.partLoops[f.part] = loops;
+        st.pass = f.pass;
         parts(st);
         readout(st);
         for (var t = 0; t < 4; t++) drawLane(st, t);
+        drawSong(st);
     }
 
     function bits(st, p) { return st.frame ? (st.frame.mask >> (p * 4)) & 15 : 0; }
@@ -272,6 +281,55 @@ function (event, funcs) {
         g.stroke();
     }
 
+    // ------------------------------------------------------------------------------------------------- the song
+    // 16 steps up to the first Loop or Stop; the playing step (song on) is pink with a bar per repeat: done ones full,
+    // the current filling with the selected track's place in its loop, later ones empty.
+    function songEnd(st) { for (var j = 0; j < 16; j++) if (st.steps[j][0] >= LOOP) return j; return 16; }
+    function playingStep(st) { return st.port.song && st.songStep > 0 ? st.songStep - 1 : -1; }
+    function locked(st) {                                // INSERT / DELETE at or before the playing step
+        var now = playingStep(st);
+        return now >= 0 && st.looper >= 2 && st.looper <= 6 && st.edit <= now;
+    }
+    function drawSong(st) {
+        var end = songEnd(st), now = playingStep(st);
+        qa('.ml-cell').forEach(function (c) {
+            var j = +c.getAttribute('data-step') - 1, p = clamp(st.steps[j][0], 0, STOP), r = st.steps[j][1];
+            var h = '<span class="ml-n">' + (j + 1) + '</span>';
+            if (j > end) { /* after the end: its number only */ }
+            else if (p >= LOOP) h += '<span class="ml-L">' + (p === LOOP ? '↺' : '■') + '</span><span class="ml-r">'
+                                     + (p === LOOP ? 'LOOP TO 1' : 'STOP') + '</span>';
+            else {
+                h += '<span class="ml-L">' + PN[p] + '</span><span class="ml-r">×' + r + '</span><span class="ml-mini">';
+                for (var t = 0; t < 4; t++) h += '<s class="' + (bits(st, p) >> t & 1 ? 'f' : '') + '"></s>';
+                h += '</span><span class="ml-pips">';
+                for (var k = 0; k < r; k++) h += '<s class="' + (j !== now ? '' : k < st.pass ? 'done' : k === st.pass ? 'cur' : '') + '"></s>';
+                h += '</span>';
+            }
+            c.innerHTML = h;
+            c.className = 'ml-cell' + (p >= LOOP || j > end ? ' end' : '') + (j > end ? ' dead' : '')
+                        + (j === now ? ' now' : '') + (j === st.edit ? ' edit' : '');
+        });
+        pip(st);
+        var e = st.steps[st.edit], part = clamp(e[0], 0, STOP);
+        q('.ml-ed-title').textContent = 'STEP ' + (st.edit + 1);
+        qa('.ml-seg button').forEach(function (b) { b.classList.toggle('sel', +b.getAttribute('data-part') === part); });
+        q('.ml-rep-val').textContent = part < LOOP ? '×' + e[1] : '—';
+        q('.ml-ins').disabled = q('.ml-del').disabled = locked(st);
+        q('.ml-songsw button').classList.toggle('on', !!st.port.song);
+        var passes = 0, secs = 0, loopMs = st.frame ? st.frame.loopMs : 0;
+        for (var j = 0; j < end; j++) { passes += st.steps[j][1]; secs += st.steps[j][1] * st.partLoops[st.steps[j][0]] * loopMs / 1000; }
+        var n = now >= 0 ? st.steps[now] : null;
+        q('.ml-foot').innerHTML = '<span>' + (n ? 'PLAYING STEP <em>' + (now + 1) + '</em> · PART <em>' + PN[clamp(n[0], 0, 3)]
+            + '</em> · PASS ' + (st.pass + 1) + ' OF ' + n[1] : st.port.song ? 'SONG MODE ON · STARTS AT THE NEXT PART END'
+            : 'SONG MODE OFF · PARTS SWITCH BY HAND') + '</span> <span>SONG: ' + passes + (passes === 1 ? ' PASS' : ' PASSES')
+            + (loopMs ? ' ≈ ' + Math.round(secs) + ' S' : '') + ' · THEN '
+            + (end < 16 && st.steps[end][0] === STOP ? 'STOPS' : 'LOOPS') + '</span>';
+    }
+    function pip(st) {
+        var cur = q('.ml-cell.now .ml-pips s.cur'), x = st.pos[st.sel - 1];
+        if (cur) cur.style.setProperty('--f', (x - Math.floor(x)).toFixed(3));
+    }
+
     // ------------------------------------------------------------------------------------------------------ write
     function wire(st) {
         function send(sym, v) {
@@ -350,6 +408,49 @@ function (event, funcs) {
             press('new_part');
         });
         q('.ml-song').addEventListener('click', function () { send('song', st.port.song ? 0 : 1); });
+
+        // The views, and the song arranger: a cell picks the step to edit; the panel writes its ports.
+        qa('.ml-tabs button').forEach(function (b) {
+            b.addEventListener('click', function () {
+                st.view = root.dataset.view = b.getAttribute('data-view');
+                qa('.ml-tabs button').forEach(function (x) { x.classList.toggle('sel', x === b); });
+            });
+        });
+        qa('.ml-cell').forEach(function (c) {
+            c.addEventListener('click', function () { st.edit = +c.getAttribute('data-step') - 1; drawSong(st); });
+        });
+        function writeSteps(steps) {                     // only the ports that change
+            for (var j = 0; j < 16; j++) {
+                if (steps[j][0] !== st.steps[j][0]) send('step' + (j + 1) + '_part', steps[j][0]);
+                if (steps[j][1] !== st.steps[j][1]) send('step' + (j + 1) + '_repeats', steps[j][1]);
+            }
+        }
+        qa('.ml-seg button').forEach(function (b) {
+            b.addEventListener('click', function () {
+                var p = +b.getAttribute('data-part');
+                if (p !== st.steps[st.edit][0]) send('step' + (st.edit + 1) + '_part', p);
+            });
+        });
+        [['.ml-rep-minus', -1], ['.ml-rep-plus', 1]].forEach(function (d) {
+            q(d[0]).addEventListener('click', function () {
+                var e = st.steps[st.edit], r = clamp(e[1] + d[1], 1, 16);
+                if (e[0] < LOOP && r !== e[1]) send('step' + (st.edit + 1) + '_repeats', r);
+            });
+        });
+        q('.ml-ins').addEventListener('click', function () {   // a new step here; the last one falls off
+            if (locked(st)) return;
+            var e = st.steps[st.edit], s = st.steps.map(function (x) { return x.slice(); });
+            s.splice(st.edit, 0, [e[0] < LOOP ? e[0] : 0, 1]);
+            writeSteps(s.slice(0, 16));
+        });
+        q('.ml-del').addEventListener('click', function () {   // the next steps move up; the end fills with Loop
+            if (locked(st)) return;
+            var s = st.steps.map(function (x) { return x.slice(); });
+            s.splice(st.edit, 1);
+            s.push([LOOP, 1]);
+            writeSteps(s);
+        });
+        q('.ml-songsw button').addEventListener('click', function () { send('song', st.port.song ? 0 : 1); });
 
         if (window.ResizeObserver) {
             var ro = new ResizeObserver(function (es) {

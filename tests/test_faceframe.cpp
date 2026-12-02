@@ -21,7 +21,7 @@ static bool barsIn(const Frame& f, uint32_t from, uint32_t n, int lo, int hi) {
 
 static void emptyLooperFrame() {
     Rig r; const Frame f = frame(r);
-    CHECK(f.n == 4 + 4 * 6 && f.v[0] == 1 && f.v[1] == 0 && f.v[2] == 0 && f.v[3] == 0);
+    CHECK(f.n == 4 + 4 * 6 + 1 && f.v[0] == 1 && f.v[1] == 0 && f.v[2] == 0 && f.v[3] == 0);
     for (uint32_t i = 4; i < f.n; ++i) CHECK(f.v[i] == 0);
 }
 
@@ -32,7 +32,7 @@ static void oneLoopTrack() {
     const uint32_t o = block(f, 0);
     CHECK(f.v[o] == 2 && f.v[o + 1] == 0 && f.v[o + 2] == 1 && f.v[o + 3] == 1 && f.v[o + 4] == 64 && f.v[o + 5] == 64);
     CHECK(barsIn(f, o + 6, 64, 120, 135));
-    CHECK(f.n == 4 + 4 * 6 + 64);
+    CHECK(f.n == 4 + 4 * 6 + 64 + 1);
 }
 
 static void fourLoopTrack() {
@@ -79,7 +79,7 @@ static void stereoTrackSendsTwoRows() {
     const Frame f = frame(r); const uint32_t o = block(f, 0);
     CHECK(f.v[o + 1] == 1 && f.v[o + 5] == 64);
     CHECK(barsIn(f, o + 6, 64, 120, 135) && barsIn(f, o + 6 + 64, 64, 20, 30));
-    CHECK(f.n == 4 + 4 * 6 + 128);
+    CHECK(f.n == 4 + 4 * 6 + 128 + 1);
 }
 
 static void maskCoversOtherParts() {
@@ -100,8 +100,18 @@ static void stoppingIsItsOwnState() {
     CHECK(r.lp.transport() == Transport::Stopped && faceView(r.lp, 0).looper == kFaceStopped);
 }
 
+// The frame ends with the song's pass (Looper::songPass): the face fills the playing step's repeat bars from it.
+static void songPassEndsTheFrame() {
+    Rig r; recordBase(r, L, 0.5f); r.lp.setStep(0, 0, 3); r.lp.setSong(true);
+    r.silence(L + 64); CHECK(r.lp.songStep() == 0 && r.lp.songPass() == 0);
+    CHECK(frame(r).v[frame(r).n - 1] == 0);
+    r.silence(L); CHECK(r.lp.songPass() == 1);
+    const Frame f = frame(r);
+    CHECK(f.n == block(f, 3) + 6 + uint32_t(f.v[block(f, 3) + 5]) + 1 && f.v[f.n - 1] == 1);
+}
+
 int main() {
     emptyLooperFrame(); oneLoopTrack(); fourLoopTrack(); longTrackCapsBars(); veryLongTrackSendsLoopsPerBar();
-    recordingOntoTheLoop(); firstTake(); stereoTrackSendsTwoRows(); maskCoversOtherParts(); stoppingIsItsOwnState();
+    recordingOntoTheLoop(); firstTake(); stereoTrackSendsTwoRows(); maskCoversOtherParts(); stoppingIsItsOwnState(); songPassEndsTheFrame();
     REPORT();
 }
