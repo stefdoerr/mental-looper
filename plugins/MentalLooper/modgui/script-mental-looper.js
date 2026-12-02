@@ -229,7 +229,7 @@ function (event, funcs) {
         else if (s) meta = (st.frame.loopMs * tr.loops / 1000).toFixed(1) + ' s · ×' + tr.loops
                            + (tr.layers ? ' · ' + tr.layers + (tr.layers > 1 ? ' LAYERS' : ' LAYER') : '');
         l.querySelector('.ml-meta').textContent = meta;
-        l.querySelector('.ml-stamp').textContent = s === 3 ? 'DUB · LAYER ' + (tr.layers + 1) : 'REC';
+        l.querySelector('.ml-stamp').textContent = s === 3 ? 'DUB · LAYER ' + tr.layers : 'REC';
         paint(st, t, l.querySelector('canvas'), s ? tr : null);
     }
 

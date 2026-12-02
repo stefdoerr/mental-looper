@@ -493,7 +493,7 @@ def test_long_take_squeezes_at_loop_end():
 def test_overdub_ticks():
     t = face()
     playing(t, track(level=100), .5)
-    send_frame(t, frame(mask=1, tracks=[track(state=3, level=200)]))
+    send_frame(t, frame(mask=1, tracks=[track(state=3, layers=2, level=200)]))
     assert has(t, lane(1), "dub") and text(t, lane(1, ".ml-stamp")) == "DUB · LAYER 2"
     px = pixels(t, 1, .2, .3)
     mid, s = px["h"] / 2, px["h"] / 2 - 4
