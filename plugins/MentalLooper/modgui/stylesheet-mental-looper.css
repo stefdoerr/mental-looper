@@ -472,6 +472,7 @@
 .ml-pedal{{{cns}}} .ml-cell.end { background: #111; color: #f3e813; }
 .ml-pedal{{{cns}}} .ml-cell.end .ml-L { font-size: 26px; }
 .ml-pedal{{{cns}}} .ml-cell.dead { opacity: .3; box-shadow: none; border-style: dashed; background: transparent; color: #111; }
+.ml-pedal{{{cns}}} .ml-cell.dead.edit { opacity: 1; }   /* its outline shows */
 .ml-pedal{{{cns}}} .ml-cell .ml-mini { display: flex; gap: 2px; margin-left: auto; align-self: flex-start; margin-top: 8px; }
 .ml-pedal{{{cns}}} .ml-cell .ml-mini s { width: 5px; height: 12px; background: #111; opacity: .15; }
 .ml-pedal{{{cns}}} .ml-cell .ml-mini s.f { opacity: 1; }

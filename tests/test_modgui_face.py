@@ -579,16 +579,30 @@ def test_step_part_and_repeats():
     song_view(t)
     click(t, cell(2))
     assert has(t, cell(2), "edit") and not has(t, cell(1), "edit") and text(t, ".ml-ed-title") == "STEP 2"
-    click(t, '.ml-seg button[data-part="2"]')
+    click(t, '.ml-seg button[data-part="2"]')              # a part: the next step is up, to click through a song
+    assert text(t, cell(2, ".ml-L")) == "C" and has(t, cell(3), "edit") and text(t, ".ml-ed-title") == "STEP 3"
+    click(t, '.ml-seg button[data-part="0"]')
+    click(t, cell(2))
     click(t, ".ml-rep-plus")
     click(t, ".ml-rep-plus")
-    assert [(s, v) for s, v, _ in writes(t)] == [("step2_part", 2), ("step2_repeats", 2), ("step2_repeats", 3)], writes(t)
-    assert text(t, ".ml-rep-val") == "×3" and text(t, cell(2, ".ml-L")) == "C"
+    assert [(s, v) for s, v, _ in writes(t)] == [("step2_part", 2), ("step3_part", 0), ("step2_repeats", 2),
+                                                 ("step2_repeats", 3)], writes(t)
+    assert text(t, ".ml-rep-val") == "×3" and has(t, cell(4), "end")
     t.evaluate("() => writes.length = 0")
-    click(t, '.ml-seg button[data-part="4"]')              # Loop: no repeats
+    click(t, '.ml-seg button[data-part="4"]')              # Loop: no repeats, and it stays (the song ends here)
     click(t, ".ml-rep-minus")
     assert [(s, v) for s, v, _ in writes(t)] == [("step2_part", 4)], writes(t)
-    assert text(t, ".ml-rep-val") == "—"
+    assert text(t, ".ml-rep-val") == "—" and has(t, cell(2), "edit")
+    click(t, cell(16))
+    click(t, '.ml-seg button[data-part="1"]')              # the last step stays
+    assert has(t, cell(16), "edit")
+
+
+def test_edited_step_past_the_end_is_not_faded():
+    t = face()
+    song_view(t)
+    click(t, cell(7))
+    assert has(t, cell(7), "dead") and t.evaluate("s => getComputedStyle(document.querySelector(s)).opacity", cell(7)) == "1"
 
 
 def test_insert_shifts_steps():

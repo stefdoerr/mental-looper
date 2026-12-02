@@ -437,6 +437,7 @@ function (event, funcs) {
             b.addEventListener('click', function () {
                 var p = +b.getAttribute('data-part');
                 if (p !== st.steps[st.edit][0]) send('step' + (st.edit + 1) + '_part', p);
+                if (p < LOOP && st.edit < 15) { st.edit++; drawSong(st); }   // click through a song's parts
             });
         });
         [['.ml-rep-minus', -1], ['.ml-rep-plus', 1]].forEach(function (d) {
