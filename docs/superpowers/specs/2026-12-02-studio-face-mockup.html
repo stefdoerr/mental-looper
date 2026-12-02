@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Mental Looper studio mockup</title>
+<style>
+@font-face { font-family: Anton; src: url(../../../plugins/MentalLooper/modgui/fonts/anton-400.woff2) format("woff2"); }
+@font-face { font-family: Archivo; font-weight: 100 900; font-stretch: 62.5% 125%; src: url(../../../plugins/MentalLooper/modgui/fonts/archivo-var.woff2) format("woff2"); }
+:root { --y: #f3e813; --p: #ff3d8b; --k: #111; }
+body { margin: 0; background: #2b2b2b; color: #eee; font-family: Archivo, sans-serif; display: flex; flex-direction: column; align-items: center; padding: 24px 16px 40px; }
+.intro { max-width: 760px; font-size: 14px; line-height: 1.5; margin-bottom: 18px; }
+.intro b { color: var(--y); }
+.board { padding: 28px; background: radial-gradient(circle at 1px 1px, #3a3a3a 1px, transparent 1.5px) 0 0/14px 14px, #262626; border-radius: 8px; }
+
+/* ---------------- the pedal ---------------- */
+.pd { position: relative; width: 760px; border-radius: 12px; background: var(--y); color: var(--k); padding: 14px 22px 16px;
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,.2), 0 10px 24px rgba(0,0,0,.55); user-select: none; font-size: 13px; box-sizing: border-box; }
+.pd *, .pd *::before { box-sizing: border-box; }
+.pd::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: .55;
+      background: radial-gradient(circle, var(--p) 1.15px, transparent 1.6px) 0 0/6px 6px;
+      -webkit-mask: radial-gradient(ellipse 75% 70% at 50% 47%, transparent 62%, #000 100%); mask: radial-gradient(ellipse 75% 70% at 50% 47%, transparent 62%, #000 100%); }
+.pd > * { position: relative; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+.anton { font-family: Anton, Impact, sans-serif; letter-spacing: .04em; }
+
+/* header */
+.hdr { display: flex; align-items: center; gap: 14px; height: 74px; }
+.badge { width: 44px; height: 44px; border-radius: 50%; background: var(--p); border: 2.5px solid var(--k); transform: rotate(-8deg);
+         display: grid; place-items: center; font-family: Anton; font-size: 17px; flex: none; }
+.title { height: 58px; width: 300px; object-fit: cover; flex: none; margin-left: -6px; }
+.brand { position: absolute; top: 7px; left: 0; right: 0; text-align: center; font-weight: 600; font-size: 7.5px; letter-spacing: .5em; color: #4a4300; }
+.spacer { flex: 1; }
+.head { width: 74px; height: 74px; flex: none; overflow: visible; margin-top: 6px; }
+.pd.nohead .head { display: none; }
+.readout { flex: none; text-align: right; line-height: 1.05; width: 84px; }
+.readout .lbl { font-size: 8px; font-weight: 700; letter-spacing: .22em; }
+.readout .big { font-family: Anton; font-size: 24px; }
+.readout .sub { font-size: 9px; font-weight: 700; letter-spacing: .14em; }
+
+/* keys */
+.keys { display: flex; gap: 8px; margin: 8px 0 10px; }
+.key { background: var(--k); color: var(--y); font-family: Anton; font-size: 15px; letter-spacing: .05em; height: 34px; padding: 0 14px; border-radius: 3px; }
+.key.rec { background: var(--p); color: var(--k); box-shadow: 0 0 0 2.5px var(--k) inset; }
+.key.rec.live { animation: blink .5s steps(2) infinite; }
+@keyframes blink { 50% { background: var(--k); color: var(--p); } }
+.keys .gap { flex: 1; }
+
+/* pager */
+.pager { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 2.5px solid var(--k); border-radius: 4px; background: rgba(255,255,255,.35); }
+.arrow { width: 34px; height: 34px; background: var(--k); color: var(--y); font-family: Anton; font-size: 18px; border-radius: 3px; }
+.pt { width: 46px; height: 34px; background: #fff; border: 2.5px solid var(--k); box-shadow: 3px 3px 0 var(--k); font-family: Anton; font-size: 20px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; border-radius: 2px; }
+.pt.sel { background: var(--p); }
+.pt.queued { animation: blinkpt .4s steps(2) infinite; }
+@keyframes blinkpt { 50% { background: var(--p); } }
+.pt i { display: flex; gap: 2px; margin-top: 2px; }
+.pt i s { width: 5px; height: 3px; background: var(--k); opacity: .2; }
+.pt i s.f { opacity: 1; }
+.plabel { font-size: 8px; font-weight: 800; letter-spacing: .22em; writing-mode: vertical-rl; transform: rotate(180deg); margin-right: -2px; }
+.np { height: 34px; padding: 0 10px; border: 2.5px dashed var(--k); background: #fff; border-radius: 3px; font-size: 10.5px; font-weight: 800; letter-spacing: .06em; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.np b { font-family: Anton; font-weight: 400; font-size: 15px; }
+.np.armed { border-style: solid; background: var(--p); animation: blinkpt .4s steps(2) infinite; }
+.pt i s.c { opacity: .55; outline: 1px dashed var(--k); }
+.pt i s.r { opacity: 1; background: var(--p); }
+.pstate { flex: 1; text-align: right; white-space: nowrap; font-weight: 700; font-size: 11px; letter-spacing: .08em; padding-left: 6px; }
+.pstate em { font-style: normal; color: var(--p); -webkit-text-stroke: .3px var(--k); }
+.song { background: var(--k); color: var(--y); font-family: Anton; font-size: 14px; height: 34px; padding: 0 12px; border-radius: 3px; display: flex; align-items: center; gap: 7px; }
+.song::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #555; }
+.song.lit::before { background: var(--p); box-shadow: 0 0 6px var(--p); }
+
+/* lanes */
+.lanes { display: flex; flex-direction: column; gap: 9px; margin-top: 12px; }
+.lane { display: grid; grid-template-columns: 70px 1fr 38px 92px;align-items: center; gap: 12px; padding: 6px 8px; border-radius: 4px; border: 2.5px solid transparent; cursor: pointer; }
+.lane.sel { border-color: var(--k); background: rgba(255,255,255,.45); box-shadow: 4px 4px 0 var(--p); }
+.tn { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.tn b { width: 34px; height: 34px; border-radius: 50%; border: 2.5px solid var(--k); background: #fff; font-family: Anton; font-size: 18px; display: grid; place-items: center; font-weight: 400; }
+.lane.sel .tn b { background: var(--k); color: #fff; }
+.tn span { font-family: Anton; font-size: 11px; letter-spacing: .09em; }
+.lane[data-st="rec"] .tn span { color: var(--p); -webkit-text-stroke: .4px var(--k); }
+.wv { position: relative; height: 58px; background: #fff; border: 2.5px solid var(--k); box-shadow: 3px 3px 0 var(--k); border-radius: 2px; overflow: hidden; }
+.wv canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wv .meta { position: absolute; right: 5px; bottom: 2px; font-size: 9px; font-weight: 700; letter-spacing: .1em; background: rgba(255,255,255,.85); padding: 0 3px; }
+.wv .empty { position: absolute; inset: 0; display: grid; place-items: center; font-family: Anton; font-size: 13px; letter-spacing: .2em; color: rgba(0,0,0,.25);
+             background: repeating-linear-gradient(-45deg, transparent 0 7px, rgba(0,0,0,.05) 7px 14px); }
+.lane[data-st="rec"] .wv, .lane[data-st="dub"] .wv { background: #ffe1ec; box-shadow: 3px 3px 0 var(--p); }
+.lane[data-st="dub"] .tn span { color: var(--p); -webkit-text-stroke: .4px var(--k); }
+.stamp { position: absolute; left: 6px; top: 4px; font-family: Anton; font-size: 11px; letter-spacing: .1em; background: var(--p); color: var(--k); border: 1.5px solid var(--k); padding: 0 5px; transform: rotate(-4deg); animation: blink .5s steps(2) infinite; }
+.lr { position: absolute; left: 4px; font-size: 8px; font-weight: 800; opacity: .55; }
+.tn .st2 { font-style: normal; font-family: Archivo; font-size: 8px; font-weight: 800; letter-spacing: .12em; background: var(--k); color: var(--y); padding: 0 4px; border-radius: 2px; }
+.lane.off .wv canvas { opacity: .28; filter: grayscale(1); }
+.lane.off .wv::after { content: "OFF"; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%) rotate(-6deg); font-family: Anton; font-size: 22px;
+             background: var(--k); color: var(--y); padding: 0 10px; }
+.on { width: 38px; height: 38px; background: var(--k); color: var(--y); font-family: Anton; font-size: 14px; border-radius: 3px; }
+.lane.off .on { background: #fff; color: var(--k); box-shadow: 0 0 0 2.5px var(--k) inset; }
+.lane[data-st="empty"] .on { opacity: .3; }
+.vol { display: flex; align-items: center; gap: 7px; }
+.knob { width: 34px; height: 34px; border-radius: 50%; background: repeating-conic-gradient(#000 0 3deg, #222 3deg 6deg); border: 2px solid var(--k); position: relative; flex: none; }
+.knob::after { content: ""; position: absolute; left: 50%; top: 50%; width: 2.5px; height: 13px; background: #fff; transform-origin: 50% 0; transform: translate(-50%,0) rotate(calc(180deg + var(--a))); }
+.vol span { font-size: 11px; font-weight: 700; white-space: nowrap; }
+.knob.pan { width: 26px; height: 26px; background: #fff; }
+.knob.pan::after { background: var(--k); height: 10px; }
+.knob.pan::before { content: ""; position: absolute; left: 50%; top: -6px; width: 2px; height: 4px; background: var(--k); transform: translateX(-50%); }
+.vol.p span { min-width: 24px; }
+
+.mix { display: flex; flex-direction: column; gap: 6px; }
+.bar { position: relative; height: 16px; border: 2px solid var(--k); background: #fff; overflow: hidden; cursor: ew-resize; }
+.bar .f { position: absolute; top: 0; bottom: 0; background: var(--p); }
+.bar .c { position: absolute; left: 50%; top: 0; bottom: 0; width: 1.5px; margin-left: -.75px; background: var(--k); }
+.bar span { position: absolute; inset: 0; display: flex; justify-content: space-between; align-items: center; padding: 0 4px; font-size: 8.5px; font-weight: 800; letter-spacing: .06em; }
+.bar span i { font-style: normal; opacity: .6; }
+/* view tabs */
+.tabs { display: flex; border: 2.5px solid var(--k); border-radius: 3px; overflow: hidden; flex: none; align-self: center; }
+.tabs button { font-family: Anton; font-size: 13px; letter-spacing: .06em; padding: 5px 12px; background: #fff; }
+.tabs button.sel { background: var(--k); color: var(--y); }
+.views { display: grid; }
+.views > * { grid-area: 1 / 1; }
+.pd[data-view="tracks"] .v-song, .pd[data-view="song"] .v-tracks { visibility: hidden; }
+.v-song { display: flex; flex-direction: column; }
+.v-song .arr { flex: 1; }
+.grid { grid-auto-rows: 1fr; }
+
+/* song view */
+.arr { display: grid; grid-template-columns: 1fr 190px; gap: 16px; margin-top: 12px; }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.cell { position: relative; min-height: 68px; background: #fff; border: 2.5px solid var(--k); box-shadow: 3px 3px 0 var(--k); border-radius: 2px; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 0 10px; }
+.cell .n { position: absolute; left: 5px; top: 2px; font-size: 8px; font-weight: 700; letter-spacing: .1em; }
+.cell .L { font-family: Anton; font-size: 34px; line-height: 1; width: 34px; text-align: center; margin-top: 4px; }
+.cell .r { font-weight: 800; font-size: 15px; }
+.cell .pips { position: absolute; left: 8px; right: 8px; bottom: 5px; display: flex; gap: 3px; }
+.cell .pips s { flex: 1; height: 4px; background: rgba(0,0,0,.15); }
+.cell .pips s.done { background: var(--k); }
+.cell .pips s.cur { position: relative; overflow: hidden; }
+.cell .pips s.cur::after { content: ""; position: absolute; inset: 0; background: var(--k); transform-origin: 0 0; transform: scaleX(var(--f)); }
+.cell.now { background: var(--p); }
+.cell.edit { outline: 3px dashed var(--k); outline-offset: 4px; }
+.cell.end .L { font-size: 26px; }
+.cell.end { background: var(--k); color: var(--y); }
+.cell.dead { opacity: .3; box-shadow: none; border-style: dashed; background: transparent; color: var(--k); }
+.cell .mini { display: flex; gap: 2px; margin-left: auto; align-self: flex-start; margin-top: 8px; }
+.cell .mini s { width: 5px; height: 12px; background: var(--k); opacity: .15; }
+.cell .mini s.f { opacity: 1; }
+.panel { border: 2.5px solid var(--k); border-radius: 4px; background: rgba(255,255,255,.45); padding: 10px 12px; display: flex; flex-direction: column; gap: 9px; }
+.panel h4 { margin: 0; font-family: Anton; font-weight: 400; font-size: 20px; letter-spacing: .05em; }
+.panel .cap { font-size: 8px; font-weight: 700; letter-spacing: .22em; margin-bottom: 4px; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.seg button { height: 30px; background: #fff; border: 2px solid var(--k); font-family: Anton; font-size: 15px; }
+.seg button.sel { background: var(--p); }
+.rep { display: flex; align-items: center; gap: 8px; }
+.rep button { width: 34px; height: 30px; background: var(--k); color: var(--y); font-family: Anton; font-size: 18px; border-radius: 3px; }
+.rep b { flex: 1; text-align: center; font-family: Anton; font-weight: 400; font-size: 22px; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.row2 button { height: 28px; background: var(--k); color: var(--y); font-family: Anton; font-size: 12px; letter-spacing: .05em; border-radius: 3px; }
+.songsw { display: flex; align-items: center; justify-content: space-between; font-family: Anton; font-size: 14px; }
+.songsw button { width: 54px; height: 26px; border: 2.5px solid var(--k); border-radius: 13px; background: #fff; position: relative; }
+.songsw button::after { content: ""; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px; border-radius: 50%; background: var(--k); transition: left .15s; }
+.songsw button.on { background: var(--p); }
+.songsw button.on::after { left: 30px; }
+.foot { margin-top: 10px; font-size: 10px; font-weight: 700; letter-spacing: .12em; display: flex; gap: 18px; }
+.foot em { font-style: normal; color: var(--p); -webkit-text-stroke: .3px var(--k); }
+
+/* steps */
+.steps { display: flex; align-items: center; gap: 5px; margin-top: 14px; }
+.steps .cap { font-size: 8px; font-weight: 700; letter-spacing: .22em; margin-right: 6px; }
+.st { width: 30px; height: 30px; background: #fff; border: 2px solid var(--k); font-family: Anton; font-size: 13px; line-height: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.st small { font-family: Archivo; font-size: 7px; font-weight: 700; }
+.st.now { background: var(--p); }
+.st.dead { opacity: .25; border-style: dashed; }
+
+/* choice cards */
+.options { width: 760px; margin-top: 22px; }
+.option { cursor: pointer; }
+
+/* ---- head (from the face's stylesheet) ---- */
+.pd .ml-skull { fill: #fff; stroke: #111; stroke-width: 4px; }
+.pd .ml-hair { fill: #ff3d8b; stroke: #111; stroke-width: 4px; stroke-linejoin: round; }
+.pd .ml-white { fill: #fff; stroke: #111; stroke-width: 4px; }
+.pd .ml-spiral { fill: none; stroke: #111; stroke-linecap: round; }
+.pd .ml-xx { fill: none; stroke: #111; stroke-width: 4px; stroke-linecap: round; display: none; }
+.pd .ml-brow {
+    fill: none; stroke: #111; stroke-width: 5.5px; stroke-linecap: round;
+    transition: transform .25s;
+    transform-box: fill-box; transform-origin: center;
+}
+.pd .ml-cav { fill: #ff3d8b; }
+.pd .ml-cav-line { fill: none; stroke: #111; stroke-width: 4px; stroke-linejoin: round; stroke-linecap: round; }
+.pd .ml-teeth { fill: #fff; stroke: #111; stroke-width: 1.4px; stroke-linejoin: round; }
+.pd .ml-scar { fill: none; stroke: #111; stroke-width: 2.2px; stroke-linecap: round; }
+.pd .ml-chin {
+    fill: #111;
+    font-weight: 700; font-size: 7.5px; letter-spacing: .3em;
+    text-anchor: middle;
+}
+.pd.ml-rec-on .ml-chin { fill: #ff3d8b; }
+.pd .ml-free { transform-box: fill-box; transform-origin: center; }
+.pd .ml-mouth { transform-box: fill-box; transform-origin: 50% 0; }
+
+/* State (looper output): 0 nothing recorded, 1 stopped, 2 playing, 3 recording or overdubbing, 4 first take,
+   5 waiting to record. Grit for 0-2, scream for 3-4, the trembling half-open mouth for 5. */
+.pd .ml-m-wait,
+.pd .ml-m-scream,
+.pd .ml-m-dead { display: none; }
+.pd.ml-st-3 .ml-m-grit,
+.pd.ml-st-4 .ml-m-grit,
+.pd.ml-st-5 .ml-m-grit { display: none; }
+.pd.ml-st-3 .ml-m-scream,
+.pd.ml-st-4 .ml-m-scream,
+.pd.ml-st-5 .ml-m-wait { display: inline; }
+.pd.ml-st-3 .ml-m-scream,
+.pd.ml-st-4 .ml-m-scream { animation: ml-scream .14s ease-in-out infinite alternate; }
+.pd.ml-st-5 .ml-m-wait { animation: ml-tremble .06s ease-in-out infinite alternate; }
+.pd.ml-st-3 .ml-hd,
+.pd.ml-st-4 .ml-hd { animation: ml-shake .16s linear infinite; }
+.pd.ml-st-4 .ml-free-l { animation: ml-spin 2s linear infinite; }
+.pd.ml-st-4 .ml-free-r { animation: ml-spin 1s linear infinite reverse; }
+.pd.ml-st-2 .ml-brow-l { transform: translateY(-4px) rotate(-14deg); }
+.pd.ml-st-2 .ml-brow-r { transform: rotate(10deg); }
+.pd.ml-st-3 .ml-brow-l,
+.pd.ml-st-4 .ml-brow-l { transform: translateY(4px) rotate(22deg); }
+.pd.ml-st-3 .ml-brow-r,
+.pd.ml-st-4 .ml-brow-r { transform: translateY(4px) rotate(-22deg); }
+.pd.ml-st-5 .ml-brow { transform: translateY(-8px); }
+
+/* Bypassed (ml-off) wins over every state: X eyes, a flat mouth, faded, nothing moves. */
+.pd.ml-off .ml-head { opacity: .5; }
+.pd.ml-off .ml-head .ml-xx { display: inline; }
+.pd.ml-off .ml-head .ml-free { display: none; }
+.pd.ml-off .ml-head .ml-mouth { display: none; }
+.pd.ml-off .ml-head .ml-m-dead { display: inline; }
+.pd.ml-off .ml-head .ml-hd,
+.pd.ml-off .ml-head .ml-mouth,
+.pd.ml-off .ml-head .ml-free { animation: none; }
+.pd.ml-off .ml-head .ml-brow { transform: none; }
+
+@keyframes ml-scream { from { transform: scaleY(.93); } to { transform: scaleY(1.07); } }
+@keyframes ml-tremble { from { transform: scaleY(.91); } to { transform: scaleY(1.09); } }
+@keyframes ml-spin { to { transform: rotate(360deg); } }
+@keyframes ml-shake {
+    25% { transform: translate(1.5px, -1px) rotate(1.2deg); }
+    50% { transform: translate(-1px, 1px) rotate(-1deg); }
+    75% { transform: translate(1px, 1.5px) rotate(.6deg); }
+}
+.options { width: 760px; margin-top: 22px; display: flex; gap: 12px; } .option { flex: 1; cursor: pointer; background: #383838; border: 2px solid #555; border-radius: 6px; padding: 10px 14px; display: flex; gap: 12px; }
+.option.selected { border-color: var(--y); } .option .letter { font-family: Anton; font-size: 22px; color: var(--y); } .option h3 { margin: 0 0 4px; font-size: 15px; } .option p { margin: 0; font-size: 12px; color: #bbb; }
+</style></head>
+<body>
+<div class="intro">
+  <b>v12.</b> Only parts with audio get a tile (plus the current or queued one). The next empty part appears as the dashed <b>+ NEW</b> tile right after them; the ‹ › arrows are gone. Select track 1 first to start a new part from scratch ("+ NEW B · REC 1").<br><br><b>v10: new part.</b> Parts B–D start empty. The dashed <b>+ NEW B · KEEP 1–2 · REC 3</b> button on the parts bar says what it will do, and follows the selected track (click lane 1, 2, 3 or 4 to see it change). Click it: B blinks and its marks preview the new part (dashed = copied, pink = will record). At the loop end, B starts with tracks 1–2 copied from A and track 3 recording for one loop. It only shows when the next part is empty; to just switch, click a tile. Song mode starts off here so it doesn't move parts under you.<br><br><b>v9.</b> TRACKS and SONG now take the same height: the song grid stretches to fill it.<br><br><b>v8.</b> STEFAN moved inside the pedal; volume and pan are two thin strips (drag sideways on the real thing), so the waveforms get ~140 px wider.<br><br><b>v7: long takes.</b> Track 3 now records a take <b>three loops long</b> (loops are 3 s here), then overdubs it once (another 3 loops), then plays. Reload to restart.
+  Compare the two scales with the buttons under the pedal. The very first take of a session (no loop yet) works like A: its lane grows with the take, squeezing smoothly.<br><br><b>v4.</b> Track 3 now runs a whole cycle: pass 1 <b>records</b> (draws in), pass 2 <b>overdubs</b> (the bars behind the playhead become the combined sound, with a black tick where the old layer's peak was), then plays as one 2-layer track. Track 2 is <b>stereo</b>: left above the centre line, right below. Mono tracks are mirror images. (Reload the page to restart the cycle.)<br><br><b>v3.</b> Head kept, pan added to every track. The header now has two views: <b>TRACKS</b> (the performance page) and <b>SONG</b> (the arranger).
+  In SONG: the 16 steps are a 4&times;4 grid, read like a page (left to right, top to bottom). Click a step to edit it on the right: its part, its repeats, insert or delete a step.
+  The playing step is pink and its pips fill up one per pass. The small bars on each step show which tracks that part has.
+</div>
+<div class="board">
+<div class="pd" id="pd" data-view="tracks" data-scale="lane">
+  <div class="brand">STEFAN</div>
+  <div class="hdr">
+    <div class="badge">ON</div>
+    <img class="title" src="../../../plugins/MentalLooper/modgui/face/title.svg" alt="Mental Looper">
+    <div class="spacer"></div>
+    <div class="tabs"><button data-v="tracks" class="sel">TRACKS</button><button data-v="song">SONG</button></div>
+    <svg class="ml-head head" viewBox="-110 -110 220 220" aria-hidden="true"><g class="ml-hd">
+<path class="ml-hair" d="M-49.2,-73.0L-52.7,-97.7L-33.9,-81.2L-30.4,-99.5L-17.3,-86.3L-11.0,-110.5L0.0,-88.0L10.3,-103.5L17.3,-86.3L32.5,-106.1L33.9,-81.2L49.4,-91.5L49.2,-73.0L43.8,-75.8L38.4,-78.6L32.8,-81.1L27.0,-83.2L21.2,-84.9L15.2,-86.2L9.1,-87.0L3.1,-87.4L-3.1,-87.4L-9.1,-87.0L-15.2,-86.2L-21.2,-84.9L-27.0,-83.2L-32.8,-81.1L-38.4,-78.6L-43.7,-75.8Z"/>
+<circle class="ml-skull" r="88"/>
+<path class="ml-scar" d="M50,6L72,24M53,16l7,-7M59,21l7,-7M65,26l7,-7"/>
+<g transform="translate(-36,-24)"><path class="ml-brow ml-brow-l" d="M-23,-37L23,-37"/></g>
+<g transform="translate(-36,-24)"><circle class="ml-white" r="28"/><g class="ml-free ml-free-l"><circle r="25" fill="none"/><g class="ml-spin" data-spd="1"><path class="ml-spiral" style="stroke-width:3.67px" d="M0.0,0.0L0.2,0.0L0.4,0.1L0.6,0.3L0.7,0.5L0.7,0.7L0.7,1.0L0.7,1.3L0.5,1.6L0.3,1.9L0.0,2.1L-0.4,2.3L-0.8,2.4L-1.2,2.4L-1.7,2.4L-2.2,2.2L-2.7,2.0L-3.2,1.6L-3.6,1.2L-3.9,0.6L-4.2,0.0L-4.3,-0.7L-4.4,-1.4L-4.3,-2.2L-4.0,-2.9L-3.7,-3.7L-3.2,-4.4L-2.6,-5.0L-1.8,-5.5L-0.9,-6.0L0.0,-6.2L1.0,-6.4L2.1,-6.3L3.1,-6.1L4.2,-5.7L5.2,-5.2L6.1,-4.4L6.9,-3.5L7.5,-2.4L8.0,-1.3L8.3,0.0L8.4,1.3L8.3,2.7L8.0,4.1L7.4,5.4L6.6,6.6L5.6,7.8L4.4,8.7L3.1,9.5L1.6,10.1L0.0,10.4L-1.7,10.5L-3.3,10.3L-5.0,9.8L-6.6,9.1L-8.1,8.1L-9.4,6.9L-10.6,5.4L-11.5,3.7L-12.1,1.9L-12.5,0.0L-12.6,-2.0L-12.3,-4.0L-11.7,-6.0L-10.8,-7.8L-9.6,-9.6L-8.1,-11.1L-6.3,-12.4L-4.4,-13.5L-2.2,-14.2L0.0,-14.6L2.3,-14.6L4.6,-14.3L6.9,-13.6L9.1,-12.5L11.0,-11.0L12.8,-9.3L14.3,-7.3L15.5,-5.0L16.3,-2.6L16.7,0.0L16.7,2.6L16.2,5.3L15.4,7.9L14.2,10.3L12.5,12.5L10.5,14.5L8.2,16.1L5.7,17.4L2.9,18.3L0.0,18.8L-3.0,18.7L-5.9,18.2L-8.8,17.3L-11.5,15.8L-14.0,14.0L-16.2,11.8L-18.0,9.2L-19.4,6.3L-20.4,3.2L-20.8,0.0L-20.8,-3.3L-20.2,-6.6L-19.1,-9.7L-17.5,-12.7L-15.5,-15.5L-13.0,-17.9L-10.1,-19.9L-7.0,-21.4L-3.6,-22.4L0.0,-22.9L3.6,-22.8L7.2,-22.2L10.7,-21.0L14.0,-19.2L16.9,-16.9L19.6,-14.2L21.7,-11.1L23.4,-7.6L24.5,-3.9L25.0,0.0"/></g></g><path class="ml-xx" d="M-10,-10L10,10M10,-10L-10,10"/></g>
+<g transform="translate(38,-28)"><path class="ml-brow ml-brow-r" d="M-13,-27L13,-27"/></g>
+<g transform="translate(38,-28)"><circle class="ml-white" r="18"/><g class="ml-free ml-free-r"><circle r="15" fill="none"/><g class="ml-spin" data-spd="-2"><path class="ml-spiral" style="stroke-width:2.20px" d="M0.0,0.0L0.1,0.0L0.2,0.1L0.3,0.2L0.4,0.3L0.4,0.4L0.4,0.6L0.4,0.8L0.3,1.0L0.2,1.1L0.0,1.2L-0.2,1.4L-0.5,1.4L-0.7,1.4L-1.0,1.4L-1.3,1.3L-1.6,1.2L-1.9,1.0L-2.1,0.7L-2.3,0.4L-2.5,0.0L-2.6,-0.4L-2.6,-0.8L-2.6,-1.3L-2.4,-1.8L-2.2,-2.2L-1.9,-2.6L-1.5,-3.0L-1.1,-3.3L-0.6,-3.6L0.0,-3.8L0.6,-3.8L1.2,-3.8L1.9,-3.7L2.5,-3.4L3.1,-3.1L3.6,-2.6L4.1,-2.1L4.5,-1.5L4.8,-0.8L5.0,0.0L5.1,0.8L5.0,1.6L4.8,2.4L4.4,3.2L4.0,4.0L3.4,4.7L2.7,5.2L1.9,5.7L1.0,6.0L0.0,6.2L-1.0,6.3L-2.0,6.2L-3.0,5.9L-4.0,5.5L-4.9,4.9L-5.7,4.1L-6.3,3.2L-6.9,2.2L-7.3,1.2L-7.5,0.0L-7.5,-1.2L-7.4,-2.4L-7.0,-3.6L-6.5,-4.7L-5.7,-5.7L-4.8,-6.7L-3.8,-7.5L-2.6,-8.1L-1.3,-8.5L0.0,-8.8L1.4,-8.8L2.8,-8.6L4.1,-8.1L5.4,-7.5L6.6,-6.6L7.7,-5.6L8.6,-4.4L9.3,-3.0L9.8,-1.5L10.0,0.0L10.0,1.6L9.7,3.2L9.2,4.7L8.5,6.2L7.5,7.5L6.3,8.7L4.9,9.7L3.4,10.5L1.7,11.0L0.0,11.2L-1.8,11.2L-3.6,10.9L-5.3,10.4L-6.9,9.5L-8.4,8.4L-9.7,7.1L-10.8,5.5L-11.7,3.8L-12.2,1.9L-12.5,0.0L-12.5,-2.0L-12.1,-3.9L-11.5,-5.8L-10.5,-7.6L-9.3,-9.3L-7.8,-10.7L-6.1,-11.9L-4.2,-12.8L-2.1,-13.5L0.0,-13.8L2.2,-13.7L4.3,-13.3L6.4,-12.6L8.4,-11.5L10.2,-10.2L11.7,-8.5L13.0,-6.6L14.0,-4.6L14.7,-2.3L15.0,0.0"/></g></g><path class="ml-xx" d="M-10,-10L10,10M10,-10L-10,10"/></g>
+<g class="ml-mouth ml-m-grit"><path class="ml-cav" d="M-44,20Q0,20.0 44,20L37.8,32.0Q0,32.0 -37.8,32.0Z"/><path class="ml-teeth" d="M-40.3,20.0H-30.5V26.0Q-35.4,29.0 -40.3,26.0ZM-28.1,20.0H-15.9V26.0Q-22.0,29.0 -28.1,26.0ZM1.2,20.0H13.5V26.0Q7.3,29.0 1.2,26.0ZM15.9,20.0H28.1V26.0Q22.0,29.0 15.9,26.0ZM30.5,20.0H40.3V26.0Q35.4,29.0 30.5,26.0Z"/><path class="ml-teeth" d="M-37.2,32.0H-30.5V26.0Q-33.9,23.0 -37.2,26.0ZM-28.1,32.0H-15.9V26.0Q-22.0,23.0 -28.1,26.0ZM-13.5,32.0H-1.2V26.0Q-7.3,23.0 -13.5,26.0ZM1.2,32.0H13.5V26.0Q7.3,23.0 1.2,26.0ZM15.9,32.0H28.1V26.0Q22.0,23.0 15.9,26.0ZM30.5,32.0H37.2V26.0Q33.9,23.0 30.5,26.0Z"/><path class="ml-cav-line" d="M-44,20Q0,20.0 44,20L37.8,32.0Q0,32.0 -37.8,32.0Z"/></g>
+<g class="ml-mouth ml-m-wait"><path class="ml-cav" d="M-44,20Q0,16.4 44,20L37.8,42.8Q0,48.6 -37.8,42.8Z"/><path class="ml-teeth" d="M-41.9,19.4H-30.5V25.4Q-36.2,28.4 -41.9,25.4ZM-28.1,18.6H-15.9V24.6Q-22.0,27.6 -28.1,24.6ZM1.2,18.2H13.5V24.2Q7.3,27.2 1.2,24.2ZM15.9,18.6H28.1V24.6Q22.0,27.6 15.9,24.6ZM30.5,19.4H41.9V25.4Q36.2,28.4 30.5,25.4Z"/><path class="ml-teeth" d="M-37.2,43.0H-30.5V37.0Q-33.9,34.0 -37.2,37.0ZM-28.1,44.7H-15.9V38.7Q-22.0,35.7 -28.1,38.7ZM-13.5,45.6H-1.2V39.6Q-7.3,36.6 -13.5,39.6ZM1.2,45.6H13.5V39.6Q7.3,36.6 1.2,39.6ZM15.9,44.7H28.1V38.7Q22.0,35.7 15.9,38.7ZM30.5,43.0H37.2V37.0Q33.9,34.0 30.5,37.0Z"/><path class="ml-cav-line" d="M-44,20Q0,16.4 44,20L37.8,42.8Q0,48.6 -37.8,42.8Z"/></g>
+<g class="ml-mouth ml-m-scream"><path class="ml-cav" d="M-44,20Q0,10.9 44,20L37.8,59.3Q0,73.9 -37.8,59.3Z"/><path class="ml-teeth" d="M-42.7,18.6H-30.5V24.6Q-36.6,27.6 -42.7,24.6ZM-28.1,16.6H-15.9V22.6Q-22.0,25.6 -28.1,22.6ZM1.2,15.6H13.5V21.6Q7.3,24.6 1.2,21.6ZM15.9,16.6H28.1V22.6Q22.0,25.6 15.9,22.6ZM30.5,18.6H42.7V24.6Q36.6,27.6 30.5,24.6Z"/><path class="ml-teeth" d="M-37.2,59.7H-30.5V53.7Q-33.9,50.7 -37.2,53.7ZM-28.1,64.1H-15.9V58.1Q-22.0,55.1 -28.1,58.1ZM-13.5,66.3H-1.2V60.3Q-7.3,57.3 -13.5,60.3ZM1.2,66.3H13.5V60.3Q7.3,57.3 1.2,60.3ZM15.9,64.1H28.1V58.1Q22.0,55.1 15.9,58.1ZM30.5,59.7H37.2V53.7Q33.9,50.7 30.5,53.7Z"/><path class="ml-cav-line" d="M-44,20Q0,10.9 44,20L37.8,59.3Q0,73.9 -37.8,59.3Z"/></g>
+<g class="ml-mouth ml-m-dead"><path class="ml-cav-line" d="M-30,34Q0,30 30,34"/></g>
+<text class="ml-chin" y="81">REC</text></g></svg>
+    <div class="readout"><div class="lbl">LOOP</div><div class="big" id="ro">0:04.0</div><div class="sub" id="ro2">PASS 1 · 4/4</div></div>
+  </div>
+  <div class="keys">
+    <button class="key">STOP / PLAY</button>
+    <button class="key rec live" id="reckey">● REC / DUB · 3</button>
+    <button class="key">UNDO</button>
+    <button class="key">REDO</button>
+    <div class="gap"></div>
+    <button class="key">CLEAR</button>
+    <button class="key">CLEAR ALL</button>
+  </div>
+  <div class="views">
+  <div class="v-tracks">
+  <div class="pager">
+    <span class="plabel">PARTS</span>
+    <button class="pt" data-part="0">A<i></i></button>
+    <button class="pt" data-part="1">B<i></i></button>
+    <button class="pt" data-part="2">C<i></i></button>
+    <button class="pt" data-part="3">D<i></i></button>
+    <button class="np" id="np"></button>
+    <div class="pstate" id="pstate"></div>
+    <button class="song lit" id="songbtn">SONG</button>
+  </div>
+  <div class="lanes" id="lanes"></div>
+  </div>
+  <div class="v-song">
+    <div class="arr">
+      <div class="grid" id="grid"></div>
+      <div class="panel">
+        <div class="songsw">SONG MODE <button id="songsw" class="on"></button></div>
+        <h4 id="ed-title">STEP 1</h4>
+        <div><div class="cap">PART</div><div class="seg" id="seg"></div></div>
+        <div><div class="cap">REPEATS</div><div class="rep"><button id="rm">−</button><b id="rv">×4</b><button id="rp">+</button></div></div>
+        <div class="row2"><button id="ins">INSERT</button><button id="del">DELETE</button></div>
+      </div>
+    </div>
+    <div class="foot"><span id="sf1"></span><span id="sf2"></span></div>
+  </div>
+  </div>
+</div>
+</div>
+<div class="options">
+  <div class="option selected" onclick="toggleSelect(this); setScale('lane')" data-choice="lane">
+    <div class="letter">A</div><div class="content"><h3>Each lane its own length</h3><p>A lane always shows its whole track. A take that runs past the loop end squeezes its lane at each loop boundary (1 → 2 → 3 loops). Playheads move at different speeds.</p></div>
+  </div>
+  <div class="option" onclick="toggleSelect(this); setScale('shared')" data-choice="shared">
+    <div class="letter">B</div><div class="content"><h3>One shared timeline</h3><p>Every lane spans the longest track; shorter tracks repeat (thick line = it starts over). All playheads line up. A long take squeezes every lane.</p></div>
+  </div>
+</div>
+
+<script>
+// Standalone: the brainstorm server supplied toggleSelect.
+function toggleSelect(el) { el.parentNode.querySelectorAll(".option").forEach(function (o) { o.classList.toggle("selected", o === el); }); }
+var BPL = 64, LOOP = 3.0;   // bars per loop, seconds per loop
+function rnd(seed) { return function () { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }; }
+function make(kind, n, seed) {
+  var r = rnd(seed), a = [];
+  for (var i = 0; i < n; i++) {
+    var v;
+    if (kind === 'drums') v = (i % 16 === 0 ? 1 : i % 8 === 0 ? .8 : i % 4 === 0 ? .55 : .12) * (.8 + .2 * r());
+    else if (kind === 'bass') v = .45 + .25 * Math.sin(i / 5) + .1 * r();
+    else if (kind === 'gtr') v = (i % 32 < 3 ? .95 : .9 * Math.exp(-(i % 32) / 14)) * (.75 + .25 * r()) + .05;
+    else v = (i % 24 < 2 ? .9 : .5 * Math.exp(-(i % 24) / 6)) * (.6 + .4 * r()) + .03;
+    a.push(Math.min(1, v));
+  }
+  return a;
+}
+// parts: per track {st, loops, peaks (BPL per loop), R (right, stereo only), vol, pan, layers}
+var parts = [
+  [ {st:'play', loops:1, peaks:make('drums',BPL,7), vol:-3.0, pan:0, layers:3},
+    {st:'play', loops:2, peaks:make('bass',2*BPL,11), R:make('bass',2*BPL,13).map(function(v,i){return v*(.55+.45*Math.cos(i/9));}), vol:0.0, pan:-20, layers:1},
+    {st:'rec', loops:1, recStart:0, peaks:make('gtr',3*BPL,23), dub:make('lead',3*BPL,41), vol:0.0, pan:35, layers:1},
+    {st:'empty'} ],
+  [ {st:'empty'}, {st:'empty'}, {st:'empty'}, {st:'empty'} ],
+  [ {st:'empty'}, {st:'empty'}, {st:'empty'}, {st:'empty'} ],
+  [ {st:'empty'}, {st:'empty'}, {st:'empty'}, {st:'empty'} ],
+];
+var cur = 0, sel = 2, queued = -1, newQ = false, t0 = performance.now(), passes = 0;
+var NAMES = { play: 'PLAYING', rec: 'RECORDING', dub: 'OVERDUB', empty: 'EMPTY', off: 'OFF' };
+var lanesEl = document.getElementById('lanes');
+
+function build() {
+  lanesEl.innerHTML = '';
+  parts[cur].forEach(function (tr, i) {
+    var l = document.createElement('div');
+    l.className = 'lane' + (i === sel ? ' sel' : '') + (tr.off ? ' off' : '');
+    l.dataset.st = tr.st;
+    var vol = tr.vol || 0, pan = tr.pan || 0;
+    l.innerHTML = '<div class="tn"><b>' + (i + 1) + '</b><span>' + (tr.off ? 'OFF' : NAMES[tr.st]) + '</span>' + (tr.R ? '<i class="st2">STEREO</i>' : '') + '</div>' +
+      '<div class="wv">' + (tr.st === 'empty' ? '<div class="empty">EMPTY · SELECT + REC</div>' : '<canvas></canvas>' + (tr.R ? '<span class="lr" style="top:3px">L</span><span class="lr" style="bottom:3px">R</span>' : '') +
+        (tr.st === 'rec' || tr.st === 'dub' ? '<span class="stamp">' + (tr.st === 'rec' ? 'REC' : 'DUB · LAYER ' + (tr.layers + 1)) + '</span>' : '') +
+        '<div class="meta">' + (tr.st === 'rec' ? 'RECORDING · <span class="reclen"></span>' : (LOOP * tr.loops).toFixed(1) + ' s · ×' + tr.loops) + (tr.layers ? ' · ' + tr.layers + (tr.layers > 1 ? ' LAYERS' : ' LAYER') : '') + '</div>') + '</div>' +
+      '<button class="on">' + (tr.off ? 'OFF' : 'ON') + '</button>' +
+      '<div class="mix"><div class="bar"><div class="f" style="left:0;width:' + ((vol + 60) / 66 * 100).toFixed(1) + '%"></div><span><i>VOL</i>' + (vol > 0 ? '+' : vol < 0 ? '−' : '') + Math.abs(vol).toFixed(1) + ' dB</span></div>' +
+      '<div class="bar"><div class="f" style="left:' + (50 + Math.min(0, pan) / 2) + '%;width:' + Math.abs(pan) / 2 + '%"></div><div class="c"></div><span><i>PAN</i>' + (!pan ? 'C' : (pan < 0 ? 'L' : 'R') + Math.abs(pan)) + '</span></div></div>';
+    l.addEventListener('click', function (e) {
+      if (e.target.classList.contains('on')) { if (tr.st !== 'empty') tr.off = !tr.off; }
+      else sel = i;
+      build();
+    });
+    lanesEl.appendChild(l);
+  });
+  document.querySelectorAll('.pt').forEach(function (b) {
+    var p = +b.dataset.part;
+    b.classList.toggle('sel', p === cur);
+    b.style.display = p === cur || p === queued || parts[p].some(function (t) { return t.st !== 'empty'; }) ? '' : 'none';   // empty parts are not shown
+    b.classList.toggle('queued', p === queued);
+    b.querySelector('i').innerHTML = parts[p].map(function (t, k) {
+      var c = t.st !== 'empty' ? 'f' : '';
+      if (newQ && p === (cur + 1) % 4) c = k < sel && parts[cur][k].st !== 'empty' ? 'c' : k === sel ? 'r' : '';   // what the new part will start with
+      return '<s class="' + c + '"></s>'; }).join('');
+  });
+  var recTrack = parts[cur].findIndex(function (t) { return t.st === 'rec' || t.st === 'dub'; });
+  document.getElementById('reckey').textContent = recTrack >= 0 ? '● REC / DUB · ' + (recTrack + 1) : 'REC / DUB · ' + (sel + 1);
+  document.getElementById('reckey').classList.toggle('live', recTrack >= 0);
+  document.getElementById('pd').classList.toggle('ml-st-3', recTrack >= 0);
+  document.getElementById('pd').classList.toggle('ml-st-2', recTrack < 0);
+  document.getElementById('pstate').innerHTML = 'PLAYING <em>' + 'ABCD'[cur] + '</em>' + (queued >= 0 ? ' → <em>' + 'ABCD'[queued] + '</em> AT LOOP END' : '');
+  var nx = (cur + 1) % 4, np = document.getElementById('np');
+  var keep = []; for (var k = 0; k < sel; k++) if (parts[cur][k].st !== 'empty') keep.push(k + 1);
+  var canNew = parts[nx].every(function (t) { return t.st === 'empty'; }) && parts[cur].some(function (t) { return t.st !== 'empty'; });
+  np.style.display = canNew ? '' : 'none';
+  np.classList.toggle('armed', newQ);
+  np.innerHTML = '+ NEW <b>' + 'ABCD'[nx] + '</b>' + (keep.length ? ' KEEP ' + (keep.length > 1 ? keep[0] + '–' + keep[keep.length - 1] : keep[0]) + ' ·' : '') + ' REC ' + (sel + 1);
+  np.title = 'At the loop end, part ' + 'ABCD'[nx] + ' starts with ' + (keep.length ? 'tracks ' + keep.join(', ') + ' copied from ' + 'ABCD'[cur] + ' and ' : '') + 'track ' + (sel + 1) + ' recording. Same as double-tapping footswitch B.';
+}
+document.querySelectorAll('.pt').forEach(function (b) { b.addEventListener('click', function () { var p = +b.dataset.part; queued = p === cur ? -1 : p; newQ = false; build(); }); });
+document.getElementById('np').onclick = function () { newQ = !newQ; queued = newQ ? (cur + 1) % 4 : -1; build(); };
+
+var LOOPI = 4, STOPI = 5, PN = ['A','B','C','D','↺','■'];
+var song = [[0,8],[1,2],[0,4],[1,4],[2,2],[LOOPI,1]];
+while (song.length < 16) song.push([LOOPI,1]);
+var edit = 0, songOn = false, sStep = 0, sRep = 0;
+function songEnd() { for (var j = 0; j < 16; j++) if (song[j][0] >= LOOPI) return j; return 16; }
+var grid = document.getElementById('grid'), seg = document.getElementById('seg');
+PN.forEach(function (n, p) {
+  var b = document.createElement('button'); b.textContent = p === LOOPI ? '↺ LOOP' : p === STOPI ? '■ STOP' : n;
+  if (p >= LOOPI) b.style.fontSize = '12px';
+  b.onclick = function () { song[edit][0] = p; drawSong(); }; seg.appendChild(b);
+});
+function drawSong() {
+  var end = songEnd();
+  grid.innerHTML = '';
+  song.forEach(function (s, j) {
+    var c = document.createElement('div'), p = s[0];
+    c.className = 'cell' + (p >= LOOPI ? ' end' : '') + (j > end ? ' dead' : '') + (songOn && j === sStep ? ' now' : '') + (j === edit ? ' edit' : '');
+    var h = '<span class="n">' + (j + 1) + '</span><span class="L">' + PN[p] + '</span>';
+    if (p < LOOPI) {
+      h += '<span class="r">×' + s[1] + '</span><span class="mini">' + parts[p].map(function (t) { return '<s class="' + (t.st !== 'empty' ? 'f' : '') + '"></s>'; }).join('') + '</span>';
+      h += '<span class="pips">';
+      for (var k = 0; k < s[1]; k++) h += '<s class="' + (songOn && j === sStep ? (k < sRep ? 'done' : k === sRep ? 'cur' : '') : '') + '"></s>';
+      h += '</span>';
+    } else if (j > end) h = '<span class="n">' + (j + 1) + '</span>';
+    else h += '<span class="r" style="font-family:Anton;font-weight:400;font-size:14px">' + (p === LOOPI ? 'LOOP TO 1' : 'STOP') + '</span>';
+    c.innerHTML = h;
+    c.onclick = function () { edit = j; drawSong(); };
+    grid.appendChild(c);
+  });
+  seg.querySelectorAll('button').forEach(function (b, p) { b.classList.toggle('sel', p === song[edit][0]); });
+  document.getElementById('ed-title').textContent = 'STEP ' + (edit + 1);
+  document.getElementById('rv').textContent = song[edit][0] < LOOPI ? '×' + song[edit][1] : '—';
+  document.getElementById('songsw').classList.toggle('on', songOn);
+  document.getElementById('songbtn').classList.toggle('lit', songOn);
+  var len = 0; for (var j = 0; j < end; j++) len += song[j][1];
+  document.getElementById('sf1').innerHTML = songOn ? 'PLAYING STEP <em>' + (sStep + 1) + '</em> · PART <em>' + PN[song[sStep][0]] + '</em> · PASS ' + (sRep + 1) + ' OF ' + song[sStep][1] : 'SONG MODE OFF · PARTS SWITCH BY HAND';
+  document.getElementById('sf2').textContent = 'SONG: ' + len + ' PASSES ≈ ' + Math.round(len * LOOP) + ' S · ' + (end < 16 && song[end][0] === STOPI ? 'THEN STOPS' : 'THEN LOOPS');
+}
+document.getElementById('rm').onclick = function () { if (song[edit][0] < LOOPI) song[edit][1] = Math.max(1, song[edit][1] - 1); drawSong(); };
+document.getElementById('rp').onclick = function () { if (song[edit][0] < LOOPI) song[edit][1] = Math.min(16, song[edit][1] + 1); drawSong(); };
+document.getElementById('ins').onclick = function () { song.splice(edit, 0, [song[edit][0] < LOOPI ? song[edit][0] : 0, 1]); song.length = 16; drawSong(); };
+document.getElementById('del').onclick = function () { song.splice(edit, 1); song.push([LOOPI,1]); drawSong(); };
+document.getElementById('songsw').onclick = document.getElementById('songbtn').onclick = function (e) { e.stopPropagation(); songOn = !songOn; drawSong(); };
+document.querySelectorAll('.tabs button').forEach(function (b) { b.onclick = function () {
+  document.getElementById('pd').dataset.view = b.dataset.v;
+  document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.toggle('sel', x === b); });
+}; });
+function songPass() {   // a loop end while the song plays
+  if (!songOn) return;
+  if (++sRep >= song[sStep][1]) { sRep = 0; sStep++; if (sStep >= songEnd()) sStep = 0; }
+  if (song[sStep][0] < LOOPI) { cur = song[sStep][0]; queued = -1; }
+  build();
+}
+drawSong();
+
+function draw() {
+  var now = (performance.now() - t0) / 1000, abs = now / LOOP, pos = abs % 1, pass = Math.floor(abs);
+  var t3 = parts[0][2];
+  if (pass !== passes) {   // loop end: take the queued part; track 3: a 3-loop take, then one overdub cycle
+    passes = pass;
+    if (t3.st === 'rec' && pass >= 3) { t3.st = 'dub'; t3.loops = 3; }
+    else if (t3.st === 'dub' && pass >= 6) { t3.peaks = t3.peaks.map(function (v, b) { return Math.min(1, Math.hypot(v, t3.dub[b])); }); t3.st = 'play'; t3.layers = 2; }
+    if (queued >= 0 && newQ) {
+      var src = parts[cur];
+      parts[queued] = src.map(function (t, k) {
+        if (k < sel && t.st !== 'empty') return Object.assign({}, t, { st: t.st === 'rec' || t.st === 'dub' ? 'play' : t.st });
+        if (k === sel) return { st: 'rec', recStart: pass, stopAfter: 1, loops: 1, peaks: make('lead', BPL, 51 + pass), vol: 0, pan: 0, layers: 1 };
+        return { st: 'empty' };
+      });
+      newQ = false;
+    }
+    parts.forEach(function (pt) { pt.forEach(function (tr) { if (tr.st === 'rec' && tr.stopAfter && pass - tr.recStart >= tr.stopAfter) { tr.st = 'play'; tr.loops = tr.stopAfter; } }); });
+    if (queued >= 0) { cur = queued; queued = -1; }
+    songPass(); build(); drawSong();
+  }
+  parts.forEach(function (pt) { pt.forEach(function (tr) { if (tr.st === 'rec') tr.loops = pass - tr.recStart + 1; }); });          // the take's lane span: the loops it has reached
+  document.getElementById('ro').textContent = '0:' + (pos * LOOP).toFixed(1).padStart(4, '0');
+  document.getElementById('ro2').textContent = 'PASS ' + (pass + 1);
+  lanesEl.querySelectorAll('.lane').forEach(function (l, i) { var rl = l.querySelector('.reclen'); if (rl) rl.textContent = (abs - parts[cur][i].recStart).toFixed(1) + ' LOOPS'; });
+  var shared = document.getElementById('pd').dataset.scale === 'shared';
+  var S = 1; parts[cur].forEach(function (tr) { if (tr.st !== 'empty') S = Math.max(S, tr.loops); });
+  lanesEl.querySelectorAll('.lane').forEach(function (l, i) {
+    var tr = parts[cur][i], c = l.querySelector('canvas');
+    if (!c) return;
+    var w = c.clientWidth, h = c.clientHeight, dpr = devicePixelRatio || 1;
+    if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+    var g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    var L = shared ? S : tr.loops, ws = tr.st === 'rec' ? tr.recStart : Math.floor(abs / L) * L, n = L * BPL, bw = w / n, mid = h / 2, s = h / 2 - 4;
+    var len = tr.st === 'rec' ? tr.peaks.length / BPL : tr.loops;        // the take's full length (rec: the part recorded so far is shown)
+    for (var k = 1; k < L; k++) {                    // a thin line per loop; a thick one where the track starts over
+      var thick = shared && (k % tr.loops === 0) && tr.st !== 'rec';
+      g.fillStyle = thick ? '#111' : 'rgba(0,0,0,.25)'; g.fillRect(w * k / L - (thick ? 1 : .5), 0, thick ? 2 : 1, h);
+    }
+    for (var b = 0; b < n; b++) {
+      var tt = ws + (b + .5) / BPL, played = tt < abs, x = b * bw, bwid = Math.max(.8, bw - 1);
+      if (tr.st === 'rec' && !played) continue;                    // a new take draws in as it is recorded
+      var idx = Math.floor((tr.st === 'rec' ? tt - tr.recStart : tt % len) * BPL) % (len * BPL);
+      var top = tr.peaks[idx], bot = tr.R ? tr.R[idx] : top;       // stereo: left above the line, right below
+      var dubbed = tr.st === 'dub' && played;
+      if (dubbed) top = bot = Math.min(1, Math.hypot(top, tr.dub[idx]));   // the sum, as written
+      g.fillStyle = played ? '#ff3d8b' : '#111';
+      g.fillRect(x + .25, mid - top * s, bwid, top * s);
+      g.fillRect(x + .25, mid, bwid, bot * s);
+      if (dubbed) { g.fillStyle = '#111'; g.fillRect(x + .25, mid - tr.peaks[idx] * s - 1, bwid, 2); g.fillRect(x + .25, mid + tr.peaks[idx] * s - 1, bwid, 2); }
+    }
+    g.fillStyle = '#111'; g.fillRect(0, mid - .5, w, 1);
+    var px = (abs - ws) / L * w;
+    g.fillRect(px - 1.5, 0, 3, h);
+    g.beginPath(); g.moveTo(px - 6, 0); g.lineTo(px + 6, 0); g.lineTo(px, 7); g.closePath(); g.fillStyle = '#ff3d8b'; g.fill(); g.strokeStyle = '#111'; g.lineWidth = 1.5; g.stroke();
+  });
+  var cp = grid.querySelector('.cell.now .pips s.cur'); if (cp) cp.style.setProperty('--f', pos.toFixed(3));
+  var a = pos * 360;
+  document.querySelectorAll('.ml-spin').forEach(function (s) { s.setAttribute('transform', 'rotate(' + (a * +s.dataset.spd % 360) + ')'); });
+  requestAnimationFrame(draw);
+}
+function setScale(v) { document.getElementById('pd').dataset.scale = v; }
+build(); requestAnimationFrame(draw);
+</script>
+</body></html>
