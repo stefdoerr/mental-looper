@@ -220,9 +220,11 @@ def test_static_defaults():
 
 
 def test_script_hooks():
-    # pos_n joins the script's ports in Task 5 (the script rewrite).
-    for p in KEY_PORTS + ["rec", "track", "part", "song", "volume", "stop_clear", ":bypass"] + sorted(OUTPUTS - POS):
+    for p in KEY_PORTS + ["rec", "track", "part", "song", "new_part", "stop_clear", ":bypass"] + sorted(OUTPUTS - POS):
         assert f"'{p}'" in js, f"script must handle {p}"
+    for p in ("pos", "on", "volume", "pan"):                # per track: matched as ^p_([1-4])$
+        assert re.search(r"\^" + p + r"_\(\[1-4\]\)\$", js), f"script must handle {p}_n"
+    assert "#face" in js, "script must take the plugin's #face frames"
     assert "event.icon[0]" in js and "set_port_value" in js
 
 

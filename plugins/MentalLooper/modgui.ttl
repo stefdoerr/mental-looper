@@ -43,17 +43,27 @@
         # (stepN_part / stepN_repeats) are written through set_port_value without being listed: mod-ui's setPortValue
         # covers every input port.
         modgui:port [ lv2:symbol "track" ; lv2:name "Track" ] ;
-        modgui:port [ lv2:symbol "volume" ; lv2:name "Volume" ] ;
         modgui:port [ lv2:symbol "rec" ; lv2:name "Rec" ] ;
         modgui:port [ lv2:symbol "stop_play" ; lv2:name "Stop/Play" ] ;
         modgui:port [ lv2:symbol "undo" ; lv2:name "Undo" ] ;
         modgui:port [ lv2:symbol "redo" ; lv2:name "Redo" ] ;
-        modgui:port [ lv2:symbol "onoff" ; lv2:name "On/Off" ] ;
         modgui:port [ lv2:symbol "clear_track" ; lv2:name "Clear Track" ] ;
         modgui:port [ lv2:symbol "clear_all" ; lv2:name "Clear All" ] ;
         modgui:port [ lv2:symbol "part" ; lv2:name "Part" ] ;
         modgui:port [ lv2:symbol "song" ; lv2:name "Song" ] ;
         modgui:port [ lv2:symbol "new_part" ; lv2:name "New Part" ] ;
+        modgui:port [ lv2:symbol "on_1" ; lv2:name "On 1" ] ;
+        modgui:port [ lv2:symbol "on_2" ; lv2:name "On 2" ] ;
+        modgui:port [ lv2:symbol "on_3" ; lv2:name "On 3" ] ;
+        modgui:port [ lv2:symbol "on_4" ; lv2:name "On 4" ] ;
+        modgui:port [ lv2:symbol "volume_1" ; lv2:name "Volume 1" ] ;
+        modgui:port [ lv2:symbol "volume_2" ; lv2:name "Volume 2" ] ;
+        modgui:port [ lv2:symbol "volume_3" ; lv2:name "Volume 3" ] ;
+        modgui:port [ lv2:symbol "volume_4" ; lv2:name "Volume 4" ] ;
+        modgui:port [ lv2:symbol "pan_1" ; lv2:name "Pan 1" ] ;
+        modgui:port [ lv2:symbol "pan_2" ; lv2:name "Pan 2" ] ;
+        modgui:port [ lv2:symbol "pan_3" ; lv2:name "Pan 3" ] ;
+        modgui:port [ lv2:symbol "pan_4" ; lv2:name "Pan 4" ] ;
 
         # The face's outputs (MentalLooperPlugin.hpp, hmi/FaceView.hpp): mod-ui forwards an output to the face script as
         # a change event only when it is listed here.

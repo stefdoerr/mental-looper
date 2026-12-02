@@ -15,9 +15,10 @@ sys.path.insert(0, os.path.join(ROOT, "plugins", "MentalLooper", "modgui"))
 import render_screenshot as rs  # noqa: E402
 
 # The plugin's defaults for every input the face sees at start (mod-ui sends them all, :bypass included).
-DEFAULTS = {"rec": 0, "stop_clear": 0, "track": 1, "onoff": 0, "volume": 0, "undo": 0, "redo": 0, "clear_track": 0,
-            "clear_all": 0, "on_1": 1, "on_2": 1, "on_3": 1, "on_4": 1, "stop_play": 0, "part": 0, "song": 0,
-            ":bypass": 0}
+DEFAULTS = {"rec": 0, "stop_clear": 0, "track": 1, "onoff": 0, "volume": 0, "pan": 0, "undo": 0, "redo": 0,
+            "clear_track": 0, "clear_all": 0, "stop_play": 0, "part": 0, "song": 0, "new_part": 0, ":bypass": 0}
+for n in range(1, 5):
+    DEFAULTS["on_%d" % n], DEFAULTS["volume_%d" % n], DEFAULTS["pan_%d" % n] = 1, 0, 0
 for s in range(1, 17):
     DEFAULTS["step%d_part" % s] = 0 if s == 1 else 4
     DEFAULTS["step%d_repeats" % s] = 1
@@ -116,7 +117,7 @@ def test_bypass_wins_over_state():                      # Review Focus 1
     assert n == 0, n
 
 
-def test_mouth_is_a_fixed_press():
+def test_rec_is_a_fixed_press():
     t = face()
     x, y = centre(t, ".ml-rec")
     t.mouse.move(x, y)
@@ -132,7 +133,7 @@ def test_mouth_is_a_fixed_press():
     assert len(writes(t)) == 2, writes(t)
 
 
-def test_keys_momentary_min_hold():
+def test_keys_hold_at_least_90ms():
     t = face()
     x, y = centre(t, '.ml-key[data-port="undo"]')
     t.mouse.move(x, y)
@@ -163,155 +164,6 @@ def test_key_released_on_leave():                        # Review Focus 3
     assert [(s, v) for s, v, _ in writes(t)] == [("clear_track", 1), ("clear_track", 0)], writes(t)
     assert not has(t, '.ml-key[data-port="clear_track"]', "on")
     t.mouse.up()
-
-
-def test_track_click_writes_track():
-    t = face()
-    click(t, '.ml-trk[data-track="3"]')
-    assert [(s, v) for s, v, _ in writes(t)] == [("track", 3)]
-    chg(t, "track", 2)
-    assert has(t, '.ml-trk[data-track="2"]', "sel") and not has(t, '.ml-trk[data-track="3"]', "sel")
-    assert t.inner_text(".ml-tn") == "2"
-    chg(t, "on_2", 0)
-    assert has(t, '.ml-trk[data-track="2"]', "off")
-
-
-def test_part_and_song():
-    t = face()
-    click(t, '.ml-pt[data-part="2"]')
-    click(t, ".ml-song")
-    assert [(s, v) for s, v, _ in writes(t)] == [("part", 2), ("song", 1)]
-    chg(t, "song", 1)
-    assert has(t, ".ml-song", "lit")
-    chg(t, "part", 1)
-    assert has(t, '.ml-pt[data-part="1"]', "sel") and not has(t, '.ml-pt[data-part="0"]', "sel")
-
-
-def test_step_click_cycles_part():
-    t = face(step5_part=2)
-    click(t, '.ml-step[data-step="5"]')
-    t.wait_for_timeout(50)
-    assert [(s, v) for s, v, _ in writes(t)] == [("step5_part", 3)], writes(t)
-    t = face(step5_part=5)
-    click(t, '.ml-step[data-step="5"]')
-    t.wait_for_timeout(50)
-    assert [(s, v) for s, v, _ in writes(t)] == [("step5_part", 0)], writes(t)
-
-
-def test_step_wheel_one_per_notch():
-    t = face(step1_repeats=4)
-    x, y = centre(t, '.ml-step[data-step="1"]')
-    t.mouse.move(x, y)
-    for _ in range(3):
-        t.mouse.wheel(0, -33)
-    t.wait_for_timeout(300)
-    assert [(s, v) for s, v, _ in writes(t)] == [("step1_repeats", 5)], writes(t)
-    t.mouse.wheel(0, -120)
-    t.wait_for_timeout(50)
-    assert [(s, v) for s, v, _ in writes(t)] == [("step1_repeats", 5), ("step1_repeats", 6)], writes(t)
-    assert "×6" in t.inner_text('.ml-step[data-step="1"]')
-
-
-def test_step_repeats_clamp():                           # Review Focus 4
-    t = face(step1_repeats=16, step2_part=1, step2_repeats=1)
-    for sel, dy in (('.ml-step[data-step="1"]', -120), ('.ml-step[data-step="2"]', 120)):
-        x, y = centre(t, sel)
-        t.mouse.move(x, y)
-        t.mouse.wheel(0, dy)
-        t.wait_for_timeout(300)
-    assert writes(t) == [], writes(t)
-    x, y = centre(t, '.ml-step[data-step="3"]')            # a Loop step: no repeats
-    t.mouse.move(x, y)
-    t.mouse.wheel(0, -120)
-    t.wait_for_timeout(300)
-    t.mouse.down()
-    t.mouse.move(x, y - 30)
-    t.mouse.up()
-    t.wait_for_timeout(50)
-    assert writes(t) == [], writes(t)
-
-
-# The user's mod-ui fork (pedalboard.js, wheelClaimedByWidget) zooms the board on a legacy `mousewheel` listener in
-# the capture phase and stops the event, unless it is over a knob: without a claim from the face, a scroll on a step
-# would zoom the board instead.
-BOARD_ZOOM = """document.body.addEventListener('mousewheel', e => { window.zoomed = (window.zoomed || 0) + 1;
-    e.stopPropagation(); e.preventDefault(); }, { capture: true, passive: false });"""
-
-
-def test_step_wheel_beats_board_zoom():
-    t = face(step1_repeats=4)
-    t.evaluate("() => { %s }" % BOARD_ZOOM)
-    x, y = centre(t, '.ml-step[data-step="1"]')
-    t.mouse.move(x, y)
-    t.mouse.wheel(0, -120)
-    t.wait_for_timeout(100)
-    assert [(s, v) for s, v, _ in writes(t)] == [("step1_repeats", 5)], writes(t)
-    assert not t.evaluate("() => window.zoomed"), "the board zoomed"
-
-
-def test_zoom_gesture_sliding_onto_a_step_keeps_zooming():
-    t = face(step1_repeats=4)
-    t.evaluate("() => { %s }" % BOARD_ZOOM)
-    x, y = centre(t, ".ml-title")
-    t.mouse.move(x, y)
-    t.mouse.wheel(0, -120)                                   # a zoom starts off the steps...
-    x, y = centre(t, '.ml-step[data-step="1"]')
-    t.mouse.move(x, y)
-    t.mouse.wheel(0, -120)                                   # ...and slides onto one within 250 ms
-    t.wait_for_timeout(100)
-    assert writes(t) == [] and t.evaluate("() => window.zoomed") == 2, (writes(t), t.evaluate("() => window.zoomed"))
-    t.wait_for_timeout(300)
-    t.mouse.wheel(0, -120)                                   # after a pause the step takes the wheel
-    t.wait_for_timeout(100)
-    assert [(s, v) for s, v, _ in writes(t)] == [("step1_repeats", 5)], writes(t)
-
-
-def test_step_drag():
-    t = face(step1_repeats=4)
-    x, y = centre(t, '.ml-step[data-step="1"]')
-    t.mouse.move(x, y)
-    t.mouse.down()
-    t.mouse.move(x, y - 9)
-    t.mouse.move(x, y - 17)
-    t.mouse.up()
-    t.wait_for_timeout(50)
-    w = [(s, v) for s, v, _ in writes(t)]
-    assert w and w[-1] == ("step1_repeats", 6) and not [s for s, _ in w if s == "step1_part"], w
-
-
-def test_steps_follow_ports():
-    t = face(step2_part=1)
-    chg(t, "step3_part", 4)
-    for s in range(4, 17):
-        assert has(t, '.ml-step[data-step="%d"]' % s, "dead"), s
-    assert has(t, '.ml-step[data-step="3"]', "end") and not has(t, '.ml-step[data-step="3"]', "dead")
-    assert "↺" in t.inner_text('.ml-step[data-step="3"]')
-    assert not has(t, '.ml-step[data-step="2"]', "dead")
-    chg(t, "song_step", 2)
-    assert has(t, '.ml-step[data-step="2"]', "now")
-    chg(t, "song_step", 0)
-    assert not has(t, '.ml-step[data-step="2"]', "now")
-
-
-def test_progress_bar():
-    t = face()
-    chg(t, "progress", .5)
-    chg(t, "progress_loops", 4)
-    assert t.evaluate("() => parseFloat(document.querySelector('.ml-prog').style.getPropertyValue('--p'))") == .5
-    lefts = t.evaluate("() => [...document.querySelectorAll('.ml-prog-ticks i')].map(i => parseFloat(i.style.left))")
-    assert lefts == [25, 50, 75], lefts
-    chg(t, "looper", 4)
-    chg(t, "take_secs", 67)
-    assert has(t, ".ml-prog", "ml-first") and t.inner_text(".ml-prog-time") == "1:07"
-    chg(t, "looper", 2)
-    assert not has(t, ".ml-prog", "ml-first")
-
-
-def test_ticks_follow_track_switch():                    # Review Focus 2
-    t = face()
-    chg(t, "progress_loops", 4)
-    chg(t, "progress_loops", 1)
-    assert t.evaluate("() => document.querySelectorAll('.ml-prog-ticks i').length") == 0
 
 
 def test_eyes_follow_loop():
@@ -354,14 +206,209 @@ def test_chin_and_stop_light_follow_ports():
     assert not has(t, ROOT_SEL, "ml-rec-on") and not has(t, '.ml-key[data-port="stop_play"]', "on")
 
 
-def test_volume_text_and_knob():
+FACE_URI = "http://mental-looper.local/plugins/mental-looper#face"
+EMPTY = dict(state=0, stereo=0, layers=0, loops=0, bpl=0, L=[], R=[])
+
+
+def track(state=2, stereo=0, layers=1, loops=1, bpl=64, n=64, level=100):
+    return dict(state=state, stereo=stereo, layers=layers, loops=loops, bpl=bpl, L=[level] * n, R=[level // 2] * n)
+
+
+def frame(part=0, mask=1, loop_ms=2000, tracks=()):
+    """The plugin's #face vector (hmi/FaceFrame.hpp): header, then per track its six fields and bars."""
+    v = [1, part, mask, loop_ms]
+    for tr in list(tracks) + [EMPTY] * (4 - len(tracks)):
+        v += [tr["state"], tr["stereo"], tr["layers"], tr["loops"], tr["bpl"], len(tr["L"])] + tr["L"]
+        if tr["stereo"]:
+            v += tr["R"]
+    return v
+
+
+def send_frame(t, v):
+    t.evaluate("([u, v]) => ev({ type: 'change', uri: u, value: v })", [FACE_URI, v])
+
+
+def text(t, sel):
+    return " ".join(t.evaluate("s => document.querySelector(s).textContent", sel).split())
+
+
+def lane(n, sel=""):
+    return '.ml-lane[data-track="%d"]%s' % (n, (" " + sel) if sel else "")
+
+
+def drag(t, sel, dx, steps=4):
+    x, y = centre(t, sel)
+    t.mouse.move(x, y)
+    t.mouse.down()
+    for k in range(1, steps + 1):
+        t.mouse.move(x + dx * k / steps, y)
+    t.mouse.up()
+
+
+def test_stop_play_names_its_action():
     t = face()
-    chg(t, "volume", -6)
-    assert t.inner_text(".ml-db") == "−6.0 dB"
-    v = t.evaluate("() => parseFloat(document.querySelector('.ml-knob').style.getPropertyValue('--v'))")
-    assert abs(v - 54 / 66) < 1e-3, v
-    chg(t, "volume", 3)
-    assert t.inner_text(".ml-db") == "+3.0 dB"
+    key = '.ml-key[data-port="stop_play"]'
+    assert text(t, key + " .ml-key-label") == "▶ PLAY"
+    chg(t, "looper", 2)
+    assert text(t, key + " .ml-key-label") == "■ STOP" and not has(t, key, "ml-stopping")
+    chg(t, "looper", 6)                                    # Stopping: an End of loop or Fade stop runs
+    assert text(t, key + " .ml-key-label") == "■ STOP" and has(t, key, "ml-stopping")
+    assert has(t, ROOT_SEL, "ml-st-2"), classes(t, ROOT_SEL)   # the head plays on while it stops
+    chg(t, "looper", 1)
+    assert text(t, key + " .ml-key-label") == "▶ PLAY" and not has(t, key, "ml-stopping")
+
+
+def test_rec_names_the_track_and_blinks_while_writing():
+    t = face()
+    assert text(t, ".ml-rec") == "REC / DUB · 1"
+    chg(t, "track", 3)
+    assert text(t, ".ml-rec") == "REC / DUB · 3"
+    for looper, live in ((3, True), (4, True), (2, False), (5, False)):
+        chg(t, "looper", looper)
+        assert has(t, ".ml-rec", "live") == live, looper
+
+
+def test_lane_click_selects():
+    t = face()
+    click(t, lane(3, ".ml-wv"))
+    assert [(s, v) for s, v, _ in writes(t)] == [("track", 3)], writes(t)
+    assert has(t, lane(3), "sel") and not has(t, lane(1), "sel")
+    chg(t, "track", 2)
+    assert has(t, lane(2), "sel") and not has(t, lane(3), "sel")
+
+
+def test_on_toggles():
+    t = face()
+    click(t, lane(2, ".ml-on"))
+    assert [(s, v) for s, v, _ in writes(t)] == [("on_2", 0)], writes(t)   # no track write: ON is not a lane click
+    assert has(t, lane(2), "off") and text(t, lane(2, ".ml-on")) == "OFF" and text(t, lane(2, ".ml-tstate")) == "OFF"
+    chg(t, "on_2", 1)
+    assert not has(t, lane(2), "off") and text(t, lane(2, ".ml-on")) == "ON"
+
+
+def test_volume_strip_drags():
+    t = face()
+    drag(t, lane(1, ".ml-vol"), 20)
+    vols = [v for s, v, _ in writes(t) if s == "volume_1"]
+    assert vols and vols[-1] == 6 and all(v * 2 == int(v * 2) for v in vols), vols
+    assert "track" not in [s for s, _, _ in writes(t)], writes(t)
+    assert text(t, lane(1, ".ml-vol .ml-val")) == "+6.0 dB"
+    t.evaluate("() => writes.length = 0")
+    x, y = centre(t, lane(1, ".ml-vol"))
+    t.mouse.dblclick(x, y)
+    assert [v for s, v, _ in writes(t) if s == "volume_1"][-1:] == [0], writes(t)
+    assert text(t, lane(1, ".ml-vol .ml-val")) == "0.0 dB"
+
+
+def test_pan_strip_drags():
+    t = face()
+    drag(t, lane(1, ".ml-pan"), -30, steps=6)
+    pans = [v for s, v, _ in writes(t) if s == "pan_1"]
+    assert pans and pans[-1] == -30 and all(v == int(v) for v in pans), pans
+    assert text(t, lane(1, ".ml-pan .ml-val")) == "L30"
+    fill = t.evaluate("s => { const f = document.querySelector(s); return [f.style.left, f.style.width]; }",
+                      lane(1, ".ml-pan .ml-fill"))
+    assert fill == ["35%", "15%"], fill
+
+
+def test_strips_follow_ports():
+    t = face()
+    chg(t, "volume_2", -6)
+    chg(t, "pan_2", 35)
+    assert text(t, lane(2, ".ml-vol .ml-val")) == "−6.0 dB" and text(t, lane(2, ".ml-pan .ml-val")) == "R35"
+    w = t.evaluate("s => document.querySelector(s).style.width", lane(2, ".ml-vol .ml-fill"))
+    assert abs(float(w.rstrip("%")) - 54 / 66 * 100) < .01, w
+    assert text(t, lane(1, ".ml-vol .ml-val")) == "0.0 dB"
+
+
+def test_frame_sets_lane_states():
+    t = face(on_4=0)
+    send_frame(t, frame(mask=0b1011, tracks=[track(stereo=1), track(state=1), EMPTY, track()]))
+    assert not has(t, lane(1), "empty") and has(t, lane(1), "stereo") and text(t, lane(1, ".ml-tstate")) == "PLAYING"
+    assert has(t, lane(2), "rec") and text(t, lane(2, ".ml-tstate")) == "RECORDING"
+    assert has(t, lane(3), "empty") and text(t, lane(3, ".ml-tstate")) == "EMPTY"
+    assert has(t, lane(4), "off") and text(t, lane(4, ".ml-tstate")) == "OFF"
+    send_frame(t, frame(mask=0b1011, tracks=[track(state=3), track(), EMPTY, track()]))
+    assert has(t, lane(1), "dub") and not has(t, lane(1), "stereo") and text(t, lane(1, ".ml-tstate")) == "OVERDUB"
+    assert not has(t, lane(2), "rec")
+
+
+def test_empty_parts_hidden():
+    t = face(track=3)
+    send_frame(t, frame(mask=0b0011, tracks=[track(), track()]))
+    assert shown(t, '.ml-pt[data-part="0"]') and not shown(t, '.ml-pt[data-part="1"]')
+    marks = t.evaluate("() => [...document.querySelectorAll('.ml-pt[data-part=\"0\"] .ml-marks s')].map(s => s.className)")
+    assert marks == ["f", "f", "", ""], marks
+    assert shown(t, ".ml-new") and text(t, ".ml-new") == "+ NEW B · KEEP 1–2 · REC 3", text(t, ".ml-new")
+    chg(t, "track", 1)
+    assert text(t, ".ml-new") == "+ NEW B · REC 1", text(t, ".ml-new")
+    chg(t, "track", 2)
+    assert text(t, ".ml-new") == "+ NEW B · KEEP 1 · REC 2", text(t, ".ml-new")
+    send_frame(t, frame(mask=0b0011 | 1 << 4, tracks=[track(), track()]))   # B has audio: no + NEW, B's tile shows
+    assert not shown(t, ".ml-new") and shown(t, '.ml-pt[data-part="1"]')
+    send_frame(t, frame(mask=0))                                            # nothing anywhere
+    assert not shown(t, ".ml-new") and shown(t, '.ml-pt[data-part="0"]')
+
+
+def test_new_part_press():
+    t = face(track=2)
+    send_frame(t, frame(mask=0b0011, tracks=[track(), track()]))
+    click(t, ".ml-new")
+    t.wait_for_timeout(250)
+    w = writes(t)
+    assert [(s, v) for s, v, _ in w] == [("new_part", 1), ("new_part", 0)], w
+    assert w[1][2] - w[0][2] >= 89, w[1][2] - w[0][2]
+    assert has(t, ".ml-new", "armed") and shown(t, '.ml-pt[data-part="1"]') and has(t, '.ml-pt[data-part="1"]', "queued")
+    marks = t.evaluate("() => [...document.querySelectorAll('.ml-pt[data-part=\"1\"] .ml-marks s')].map(s => s.className)")
+    assert marks == ["c", "r", "", ""], marks                               # 1 copied, 2 records
+    assert "→ B AT LOOP END" in text(t, ".ml-pstate"), text(t, ".ml-pstate")
+    send_frame(t, frame(part=1, mask=0b0011 | 0b0011 << 4, tracks=[track(), track(state=1)]))
+    assert not has(t, ".ml-new", "armed") and has(t, '.ml-pt[data-part="1"]', "sel")
+    assert not has(t, '.ml-pt[data-part="1"]', "queued") and not has(t, '.ml-pt[data-part="0"]', "sel")
+
+
+def test_part_tile_writes_part():
+    t = face()
+    send_frame(t, frame(mask=1 | 1 << 4, tracks=[track()]))
+    click(t, '.ml-pt[data-part="1"]')
+    assert [(s, v) for s, v, _ in writes(t)] == [("part", 1)], writes(t)
+    assert has(t, '.ml-pt[data-part="1"]', "queued") and has(t, '.ml-pt[data-part="0"]', "sel")
+    send_frame(t, frame(mask=1 | 1 << 4, tracks=[track()]))               # still on A: still waiting
+    assert has(t, '.ml-pt[data-part="1"]', "queued")
+    send_frame(t, frame(part=1, mask=1 | 1 << 4, tracks=[track()]))
+    assert has(t, '.ml-pt[data-part="1"]', "sel") and not has(t, '.ml-pt[data-part="1"]', "queued")
+    assert not has(t, '.ml-pt[data-part="0"]', "sel")
+    send_frame(t, frame(part=2, mask=1 | 1 << 4 | 1 << 8, tracks=[track()]))   # switched by a footswitch
+    assert has(t, '.ml-pt[data-part="2"]', "sel") and not [p for p in "0123" if has(t, '.ml-pt[data-part="%s"]' % p, "queued")]
+
+
+def test_song_key_toggles():
+    t = face()
+    click(t, ".ml-song")
+    assert [(s, v) for s, v, _ in writes(t)] == [("song", 1)] and has(t, ".ml-song", "lit")
+    click(t, ".ml-song")
+    assert [(s, v) for s, v, _ in writes(t)][-1] == ("song", 0) and not has(t, ".ml-song", "lit")
+
+
+def test_two_faces_independent():
+    t = face()
+    t.evaluate("""() => {
+        const h2 = document.createElement('div');
+        h2.className = 'pedal-host second';
+        h2.innerHTML = document.querySelector('.pedal-host').innerHTML;
+        document.body.appendChild(h2);
+        window.writes2 = [];
+        window.ev2 = o => mlFace(Object.assign({ icon: [h2] }, o), { set_port_value: (s, v) => writes2.push([s, v]) });
+        ev2({ type: 'start', ports: [{ symbol: 'track', value: 1 }] });
+    }""")
+    chg(t, "track", 3)
+    chg(t, "volume_1", -12)
+    send_frame(t, frame(mask=1, tracks=[track()]))
+    second = t.evaluate("""() => { const r = document.querySelector('.second .ml-pedal');
+        return [r.querySelector('.ml-lane.sel').dataset.track, r.querySelector('.ml-lane').className,
+                r.querySelector('.ml-vol .ml-val').textContent]; }""")
+    assert second[0] == "1" and "empty" in second[1].split() and second[2] == "0.0 dB", second
+    assert has(t, lane(3), "sel") and not has(t, lane(1), "empty")
 
 
 if __name__ == "__main__":
