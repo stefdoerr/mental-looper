@@ -145,10 +145,32 @@ static void hasAudioAcrossParts() {
     CHECK(r.lp.hasAudio(1, 1) && !r.lp.hasAudio(0, 1));
 }
 
+// A host block as long as the loop: every block ends where it began, and the bins still follow an undo.
+static void blockAsLongAsTheLoopFollowsUndo() {
+    const uint32_t n = 9600;
+    Rig r(48000.0, n);
+    recordBase(r, n, 0.2f);
+    r.lp.pressRec(0); r.feed(sine(220, 0.6f, n)); r.lp.pressRec(0); r.silence(3 * n);
+    std::vector<uint8_t> b(64);
+    CHECK(r.lp.waveBars(0, 0, b.data(), 64, n / 64.0) == 64 && allIn(b, 150, 255));
+    r.lp.undo(0); r.silence(4 * n);
+    r.lp.waveBars(0, 0, b.data(), 64, n / 64.0);
+    CHECK(allIn(b, 0, 60));
+}
+
+// A recording onto the loop back-dates into the buffer's aside (its end): a clear still zeroes only about its length.
+static void asideWritesKeepTheClearSmall() {
+    Rig r; recordBase(r, L, 0.5f); toPos(r, 0);
+    r.lp.setAdvanceMs(10.0f);
+    r.lp.pressRec(1); r.feed(sine(220, 0.3f, L)); r.lp.pressRec(1); r.silence(L);
+    CHECK(r.lp.trackLength(1) == L);
+    CHECK(r.lp.waveUsed(1) <= L / ouro::kWaveChunk + 2);
+}
+
 int main() {
     playedLoopHasBars(); emptyTrackHasNone(); recordingDrawsBehindTheWriter(); overdubRaisesBarsAtOnce();
     undoLowersTheBars(); offTrackStillFollowsUndo(); stereoTrackHasTwoSides(); longTrackSpansItsLoops();
     clearZeroesBars(); dirtyTrackRescansWhileStopped(); importedFileHasBars(); partSwitchKeepsBarsPerPart();
-    hasAudioAcrossParts();
+    hasAudioAcrossParts(); blockAsLongAsTheLoopFollowsUndo(); asideWritesKeepTheClearSmall();
     REPORT();
 }

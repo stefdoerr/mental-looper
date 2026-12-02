@@ -117,6 +117,7 @@ public:
         if (!(seam_ = static_cast<float*>(std::calloc(seamCap_, sizeof(float))))) return fail();
         if (!(seamR_ = static_cast<float*>(std::calloc(seamCap_, sizeof(float))))) return fail();
         nWave_ = rawCap_ / kWaveChunk + 1;
+        waveAside_ = (cap_ - ringLen_) / kWaveChunk;
         for (Part& pt : parts_)
             for (Track& tr : pt)
                 for (uint8_t*& w : tr.wave) if (!(w = static_cast<uint8_t*>(std::calloc(nWave_, 1)))) return fail();
@@ -795,6 +796,8 @@ public:
         }
         return n;
     }
+    // Tests: the bins of track t a clear would zero (its aside's apart).
+    uint32_t waveUsed(int t) const { return valid(t) ? cur()[t].waveHi : 0; }
     // Part p's track t holds audio (any part; not Empty).
     bool hasAudio(int p, int t) const { return p >= 0 && p < kParts && inRange(t) && parts_[p][t].state != TrackState::Empty; }
     bool rightInputSeen() const { return rightSeen_; }   // the right input has passed the floor since init()
@@ -1064,6 +1067,7 @@ private:
         uint8_t* wave[2] = {nullptr, nullptr};
         uint32_t wavePos = 0;            // pos at the last block's end (waveFollow())
         uint32_t waveHi = 0;             // bins [0, waveHi) may be non-zero
+        bool waveAside = false;          // and so may the aside's (Looper::waveAside_ on)
         bool waveDirty = false;          // the audio changed out of sight (a load, a trim): rescan
     };
     using Part = Track[kTracks];
@@ -1554,7 +1558,8 @@ private:
         const uint8_t a = waveByte(std::fabs(s)), b = waveByte(std::fabs(sr));
         if (a > tr.wave[0][k]) tr.wave[0][k] = a;
         if (b > tr.wave[1][k]) tr.wave[1][k] = b;
-        if (k >= tr.waveHi) tr.waveHi = k + 1;
+        if (k >= waveAside_) tr.waveAside = true;        // a back-date's aside at the buffer's end: zeroed apart
+        else if (k >= tr.waveHi) tr.waveHi = k + 1;
     }
     void waveBin(Track& tr, uint32_t k, uint32_t end) {  // bin k, ending at index end, from the buffer
         const uint32_t from = k * kWaveChunk;
@@ -1569,9 +1574,9 @@ private:
         for (Track& tr : P) {
             const uint32_t to = tr.pos, from = tr.wavePos, len = tr.len;
             tr.wavePos = to;
-            if (to == from || !len || tr.state == TrackState::Empty || !tr.wave[0]) continue;
+            if ((to == from && n < len) || !len || tr.state == TrackState::Empty || !tr.wave[0]) continue;
             uint32_t d = from < len ? (to + len - from) % len : len;
-            if (d > n) d = std::min(n, len);
+            if (d > n || n >= len) d = std::min(n, len);  // n >= len: a whole pass may end where it began
             for (uint32_t a = (to + len - d) % len; d;) {
                 const uint32_t e = std::min(len, (a / kWaveChunk + 1) * kWaveChunk), k = std::min(d, e - a);
                 a += k; d -= k;
@@ -1580,10 +1585,15 @@ private:
         }
     }
     void waveZero(Track& tr) {                           // its buffer emptied: the bins it used
-        if (!tr.wave[0]) return;                         // a snapshot track keeps none
-        for (uint8_t* w : tr.wave) std::memset(w, 0, tr.waveHi);
+        if (!tr.wave[0] || !tr.wave[1]) return;          // a snapshot track keeps none (nor a failed init())
+        for (uint8_t* w : tr.wave) {
+            std::memset(w, 0, std::min(tr.waveHi, waveAside_));
+            if (tr.waveAside || tr.waveHi > waveAside_) std::memset(w + waveAside_, 0, nWave_ - waveAside_);
+        }
         tr.waveHi = 0;
+        tr.waveAside = false;
         tr.waveDirty = false;
+        if (scanTr_ == &tr) scanTr_ = nullptr;
     }
     // At most kWaveScanPerBlock samples of the current part's first dirty track, its bins recomputed in index order.
     void waveScan() {
@@ -2092,7 +2102,7 @@ private:
             const uint32_t n = std::min(nWave_, s.len / kWaveChunk + 1);
             for (int i = 0; i < 2; ++i) std::memcpy(d.wave[i], s.wave[i], n);
             d.waveHi = n;
-            d.waveDirty = s.waveDirty;
+            if (s.waveDirty) markWave(d);
             d.wavePos = d.pos;
         }
         for (uint32_t k = 0; k < s.nOps; ++k) {
@@ -2336,6 +2346,7 @@ private:
     uint8_t* peaks_ = nullptr;
     uint32_t nPeaks_ = 0, trimRev_ = 0;
     uint32_t nWave_ = 0;                // waveform bins per track side (Track::wave)
+    uint32_t waveAside_ = 0;            // the first bin of the buffer's end a back-date sets aside (cap_ - ringLen_)
     const Track* scanTr_ = nullptr;     // the dirty track being rescanned (waveScan()), and the index it got to
     uint32_t scanI_ = 0;
     float* seam_ = nullptr;             // the seam's regions as they were (seamCap_ samples, init)
