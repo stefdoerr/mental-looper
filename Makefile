@@ -136,6 +136,10 @@ ttl: plugin dpf/utils/lv2_ttl_generator
 	@# HMI / widget declarations DPF can't emit (generate-ttl.sh rewrites the
 	@# TTL fresh each build, so this never stacks).
 	sed 's|@PLUGIN_URI@|$(PLUGIN_URI)|g' $(PLUGIN_DIR)/hmi.ttl.in >> $(BUNDLE)/$(BUNDLE_NAME).ttl
+	@# Plugin-declared HMI layouts (auto-assign presets for MOD Bindings Manager).
+	@if [ -f $(PLUGIN_DIR)/hmi-layouts.json ]; then \
+		cp -f $(PLUGIN_DIR)/hmi-layouts.json $(BUNDLE)/hmi-layouts.json; \
+	fi
 
 dpf/utils/lv2_ttl_generator:
 	$(MAKE) -C dpf/utils/lv2-ttl-generator

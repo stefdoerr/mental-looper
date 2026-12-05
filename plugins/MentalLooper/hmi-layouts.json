@@ -1,0 +1,140 @@
+{
+  "format": "mod-hmi-layouts",
+  "version": 1,
+  "layouts": [
+    {
+      "id": "dwarf-full",
+      "name": "Mental Looper (Full — 2 pages)",
+      "description": "Complete manual layout: Page 1 Perform, Parts/Mix & Song; Page 2 Saved Pieces & Trim, with all 4 displays",
+      "devices": ["dwarf"],
+      "pages": [
+        {
+          "subpages": [
+            {
+              "controls": [
+                { "slot": "knob1", "port": "track",  "label": "Track" },
+                { "slot": "knob2", "port": "redo",   "label": "Redo" },
+                { "slot": "knob3", "port": "volume", "label": "Volume" }
+              ],
+              "widgets": [
+                { "symbol": "loop", "area": "col1" }
+              ]
+            },
+            {
+              "controls": [
+                { "slot": "knob1", "port": "part", "label": "Part" },
+                { "slot": "knob2", "port": "song", "label": "Song" },
+                { "slot": "knob3", "port": "pan",  "label": "Pan" }
+              ]
+            },
+            {
+              "controls": [
+                { "slot": "knob1", "port": "step",         "label": "Step" },
+                { "slot": "knob2", "port": "step_part",    "label": "Step Part" },
+                { "slot": "knob3", "port": "step_repeats", "label": "Step Repeats" }
+              ],
+              "widgets": [
+                { "symbol": "song_steps", "area": "col123" }
+              ]
+            }
+          ],
+          "switches": [
+            { "slot": "footswitch1", "port": "rec",        "label": "Rec/Undo",   "momentary": 1 },
+            { "slot": "footswitch2", "port": "stop_clear", "label": "Stop/Clear", "momentary": 1 }
+          ]
+        },
+        {
+          "subpages": [
+            {
+              "controls": [
+                { "slot": "knob1", "port": "slot", "label": "Slot" },
+                { "slot": "knob2", "port": "save", "label": "Save" },
+                { "slot": "knob3", "port": "load", "label": "Load" }
+              ],
+              "widgets": [
+                { "symbol": "piece_slots", "area": "col123" }
+              ]
+            },
+            {
+              "controls": [
+                { "slot": "knob1", "port": "file",       "label": "File" },
+                { "slot": "knob2", "port": "trim_start", "label": "Trim Start" },
+                { "slot": "knob3", "port": "trim_end",   "label": "Trim End" }
+              ],
+              "widgets": [
+                { "symbol": "trim", "area": "col123" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dwarf-perform",
+      "name": "Mental Looper (Perform — 1 page)",
+      "description": "Single-page live layout: Perform, Parts/Mix, and Song with Loop and Song displays",
+      "devices": ["dwarf"],
+      "pages": [
+        {
+          "subpages": [
+            {
+              "controls": [
+                { "slot": "knob1", "port": "track",  "label": "Track" },
+                { "slot": "knob2", "port": "redo",   "label": "Redo" },
+                { "slot": "knob3", "port": "volume", "label": "Volume" }
+              ],
+              "widgets": [
+                { "symbol": "loop", "area": "col1" }
+              ]
+            },
+            {
+              "controls": [
+                { "slot": "knob1", "port": "part", "label": "Part" },
+                { "slot": "knob2", "port": "song", "label": "Song" },
+                { "slot": "knob3", "port": "pan",  "label": "Pan" }
+              ]
+            },
+            {
+              "controls": [
+                { "slot": "knob1", "port": "step",         "label": "Step" },
+                { "slot": "knob2", "port": "step_part",    "label": "Step Part" },
+                { "slot": "knob3", "port": "step_repeats", "label": "Step Repeats" }
+              ],
+              "widgets": [
+                { "symbol": "song_steps", "area": "col123" }
+              ]
+            }
+          ],
+          "switches": [
+            { "slot": "footswitch1", "port": "rec",        "label": "Rec/Undo",   "momentary": 1 },
+            { "slot": "footswitch2", "port": "stop_clear", "label": "Stop/Clear", "momentary": 1 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "perform-generic",
+      "name": "Mental Looper (Perform)",
+      "description": "Core live looping controls (Rec/Undo, Stop/Clear, Track, Redo, Volume, Part, Song, Pan)",
+      "devices": ["duox", "duo"],
+      "switches": [
+        { "port": "rec",        "label": "Rec/Undo",   "momentary": 1 },
+        { "port": "stop_clear", "label": "Stop/Clear", "momentary": 1 }
+      ],
+      "knobs": [
+        { "port": "track",  "label": "Track" },
+        { "port": "redo",   "label": "Redo" },
+        { "port": "volume", "label": "Volume" },
+        { "port": "part",   "label": "Part" },
+        { "port": "song",   "label": "Song" },
+        { "port": "pan",    "label": "Pan" }
+      ],
+      "widgets": [
+        { "symbol": "loop" },
+        { "symbol": "song_steps" },
+        { "symbol": "piece_slots" },
+        { "symbol": "trim" }
+      ]
+    }
+  ]
+}
