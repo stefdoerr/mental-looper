@@ -8,7 +8,7 @@
 # (builder.mod.audio/buildroot). Upload this file as is: the builder takes the
 # bundle name from the file name. `make release` bumps the tag below.
 
-MENTAL_LOOPER_VERSION = v0.6.0
+MENTAL_LOOPER_VERSION = v0.6.1
 MENTAL_LOOPER_SITE = https://github.com/stefdoerr/mental-looper.git
 MENTAL_LOOPER_SITE_METHOD = git
 MENTAL_LOOPER_GIT_SUBMODULES = y
