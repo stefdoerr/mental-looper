@@ -1,6 +1,6 @@
 # Mental Looper
 
-![Mental Looper, a four-track looper](plugins/MentalLooper/modgui/screenshot-mental-looper.png)
+![Mental Looper, a four-track looper](docs/manual/mental-looper.png)
 
 **A four-track looper for building songs live, for [MOD Dwarf](https://mod.audio/dwarf/),
 [MOD Desktop](https://mod.audio/desktop/) and any LV2 / VST3 / CLAP host.** Play free, and the

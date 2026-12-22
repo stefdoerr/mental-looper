@@ -917,8 +917,9 @@ HTML comments before writing one; they carry the conventions inline.
 - `section { break-before: page; }` starts each chapter on a fresh page;
   put `break-inside: avoid` on tables, cards, and notes so they never split
   across pages.
-- Reference the pedal screenshot by **relative path** into
-  `plugins/<Name>/modgui/` — the HTML then only renders correctly from inside
+- Reference the 2x pedal render, `docs/manual/<name>.png`, by **relative path**
+  (the modgui screenshot is kept under 400 px wide, because mod-ui's plugin
+  info dialog shows it unscaled) — the HTML then only renders correctly from inside
   the repo, which is fine because the PDF is the shipped artifact.
 
 ---

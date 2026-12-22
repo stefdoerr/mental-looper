@@ -228,6 +228,12 @@ def test_script_hooks():
     assert "event.icon[0]" in js and "set_port_value" in js
 
 
+def test_screenshot_fits_info_dialog():
+    # mod-ui's plugin info dialog doesn't scale it: wider than its column, it runs under the text and out of the box.
+    png = open(os.path.join(MODGUI, "screenshot-mental-looper.png"), "rb").read(32)
+    assert int.from_bytes(png[16:20], "big") <= 400
+
+
 def test_screenshot_has_alpha():
     # RGBA (colour type 6), so the rounded corners sit on MOD's dark dialogs without a white frame.
     for f in ("screenshot-mental-looper.png", "thumbnail-mental-looper.png"):

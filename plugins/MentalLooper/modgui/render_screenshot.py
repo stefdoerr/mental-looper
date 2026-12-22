@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Renders screenshot-mental-looper.png (and thumbnail-mental-looper.png) via headless Chrome, so it matches mod-ui's rendering
+Renders screenshot- and thumbnail-mental-looper.png, and docs/manual/mental-looper.png, via headless Chrome, so it matches mod-ui's rendering
 of the pedal: bundled fonts, the baked title and head, real CSS. Also the page tests/test_modgui_face.py drives.
 
 Pipeline: resolve the Mustache tokens mod-ui fills at runtime, point every /resources/ URL at the local files, drop
@@ -22,9 +22,11 @@ STYLE  = os.path.join(HERE, "stylesheet-mental-looper.css")
 SCRIPT = os.path.join(HERE, "script-mental-looper.js")
 OUT    = os.path.join(HERE, "screenshot-mental-looper.png")
 THUMB  = os.path.join(HERE, "thumbnail-mental-looper.png")
+DOC    = os.path.join(HERE, "..", "..", "..", "docs", "manual", "mental-looper.png")
 
 WIDTH, HEIGHT = 760, 551
-SCALE = 2          # 2x: crisper on HiDPI screens and in the printed manual
+SCALE = 0.5        # mod-ui's plugin info dialog shows the screenshot at its natural size, in a column about 400 px wide
+DOC_SCALE = 2      # the README and the printed manual scale theirs down: crisper
 
 SUBSTITUTIONS = {
     "{{{cns}}}": "",   # cache-bust class suffix; harmless to drop
@@ -125,10 +127,10 @@ def main():
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         browser = launch(p)
-        load(browser, POSE, SCALE).screenshot(path=OUT, omit_background=True)
-        load(browser, POSE, 0.5).screenshot(path=THUMB, omit_background=True)   # 260 px wide
+        for path, scale in ((OUT, SCALE), (THUMB, SCALE), (DOC, DOC_SCALE)):
+            load(browser, POSE, scale).screenshot(path=path, omit_background=True)
+            print(f"Wrote {os.path.normpath(path)} ({scale}x)")
         browser.close()
-    print(f"Wrote {OUT} ({WIDTH * SCALE}x{HEIGHT * SCALE}) and {THUMB} ({WIDTH // 2}x{HEIGHT // 2})")
 
 
 if __name__ == "__main__":
