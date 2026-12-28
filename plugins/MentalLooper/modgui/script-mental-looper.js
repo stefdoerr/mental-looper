@@ -367,6 +367,7 @@ function (event, funcs) {
                 else send(sym, 0);
             }
             el.addEventListener('pointerdown', function (e) {
+                if (e.button) return;                    // a right-click opens a menu, it is not a press
                 e.preventDefault();
                 downAt = Date.now();
                 down = true;
@@ -378,6 +379,7 @@ function (event, funcs) {
 
         var recBusy = false;
         q('.ml-rec').addEventListener('pointerdown', function (e) {
+            if (e.button) return;
             e.preventDefault();
             if (recBusy) return;
             recBusy = true;
@@ -395,6 +397,7 @@ function (event, funcs) {
             [['volume', '.ml-vol', 0.5, -60, 6, st.vol], ['pan', '.ml-pan', 1, -100, 100, st.pan]].forEach(function (d) {
                 var el = l.querySelector(d[1]), sym = d[0] + '_' + (t + 1), drag = null;
                 el.addEventListener('pointerdown', function (e) {
+                    if (e.button) return;
                     e.preventDefault();
                     drag = { x0: e.clientX, v0: d[5][t] };
                     if (el.setPointerCapture) el.setPointerCapture(e.pointerId);

@@ -166,6 +166,18 @@ def test_key_released_on_leave():                        # Review Focus 3
     t.mouse.up()
 
 
+def test_right_click_presses_nothing():
+    t = face()
+    for sel in ('.ml-key[data-port="clear_all"]', ".ml-rec", lane(1, ".ml-vol")):
+        x, y = centre(t, sel)
+        t.mouse.move(x, y)
+        t.mouse.down(button="right")
+        t.mouse.move(x + 8, y)
+        t.mouse.up(button="right")
+    t.wait_for_timeout(200)
+    assert writes(t) == [], writes(t)
+
+
 def test_eyes_follow_loop():
     t = face()
     chg(t, "looper", 2)
